@@ -1,0 +1,7 @@
+node_modules/
+.test-runs/
+coverage/
+dist/
+*.tsbuildinfo
+.audit/
+research/evidence/startup-cost.json

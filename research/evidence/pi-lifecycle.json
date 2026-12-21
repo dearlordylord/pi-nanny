@@ -1,0 +1,67 @@
+{
+  "fixtureProvider": true,
+  "liveModelRequests": 0,
+  "piVersion": "0.85.1",
+  "results": [
+    {
+      "events": [
+        "session:agent_start",
+        "extension:agent_end",
+        "session:agent_end",
+        "extension:agent_settled",
+        "session:agent_settled"
+      ],
+      "idle": true,
+      "requests": 1,
+      "scenario": "normal",
+      "settled": 1
+    },
+    {
+      "events": [
+        "session:agent_start",
+        "extension:agent_end",
+        "session:agent_end",
+        "session:agent_start",
+        "extension:agent_end",
+        "session:agent_end",
+        "extension:agent_settled",
+        "session:agent_settled"
+      ],
+      "idle": true,
+      "requests": 2,
+      "scenario": "queued-follow-up",
+      "settled": 1
+    },
+    {
+      "events": [
+        "session:agent_start",
+        "extension:agent_end",
+        "session:agent_end",
+        "session:auto_retry_start",
+        "session:agent_start",
+        "session:auto_retry_end",
+        "extension:agent_end",
+        "session:agent_end",
+        "extension:agent_settled",
+        "session:agent_settled"
+      ],
+      "idle": true,
+      "requests": 2,
+      "scenario": "retry",
+      "settled": 1
+    },
+    {
+      "events": [
+        "session:agent_start",
+        "extension:agent_end",
+        "session:agent_end",
+        "extension:agent_settled",
+        "session:agent_settled"
+      ],
+      "idle": true,
+      "requests": 1,
+      "scenario": "aborted-result",
+      "settled": 1
+    }
+  ]
+}

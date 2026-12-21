@@ -1,0 +1,47 @@
+{
+  "name": "pi-nanny",
+  "version": "0.0.0",
+  "private": true,
+  "description": "One-nanny stop notifications for pi through Rex",
+  "type": "module",
+  "packageManager": "pnpm@10.29.3",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit && effect-tsgo diagnostics --project tsconfig.json --strict --severity error,warning",
+    "lint": "oxlint --deny-warnings src test research scripts && dprint check",
+    "format": "dprint fmt",
+    "complexity": "oxlint -c oxlint.complexity.json src test research scripts",
+    "circular": "dpdm --no-warning --no-tree --no-progress --exit-code circular:1 --transform 'src/**/*.ts' 'research/**/*.ts'",
+    "duplicates": "jscpd --silent src research",
+    "model:types": "quint typecheck models/nanny.qnt",
+    "probe:lifecycle": "tsx research/probes/pi-lifecycle.ts",
+    "check": "pnpm typecheck && pnpm lint && pnpm complexity && pnpm circular && pnpm duplicates && pnpm model:check && pnpm test",
+    "probe:cost": "tsx research/probes/startup-cost.ts",
+    "model:check": "node scripts/check-models.mjs",
+    "test": "node --import tsx --test test/*.test.ts"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "0.85.1",
+    "@effect/tsgo": "0.36.4",
+    "@informalsystems/quint": "0.35.0",
+    "@types/node": "25.1.0",
+    "dpdm": "4.2.0",
+    "dprint": "0.55.2",
+    "jscpd": "4.0.8",
+    "oxlint": "1.76.0",
+    "oxlint-tsgolint": "7.0.2001",
+    "tsx": "4.21.0",
+    "typescript": "7.0.2",
+    "@earendil-works/pi-ai": "0.85.1"
+  },
+  "pi": {
+    "extensions": [
+      "./src/extension.ts"
+    ]
+  },
+  "dependencies": {
+    "effect": "4.0.0"
+  }
+}

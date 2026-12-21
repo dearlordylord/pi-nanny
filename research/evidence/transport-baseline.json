@@ -1,0 +1,35 @@
+{
+  "observedAt": "2026-12-21T17:57:47.509906+00:00",
+  "scope": "Transport baselines in disposable real TUIs, not yet the product adapter",
+  "liveModelCalls": false,
+  "fixture": "loopback HTTP fixture with fixed response and tools disabled",
+  "codex": {
+    "version": "0.179.0",
+    "combinedWriteWithCarriageReturn": {
+      "bytesQueued": 32,
+      "startedTurn": false,
+      "programStatus": "idle",
+      "fixtureRequests": 0
+    },
+    "separateEnter": {
+      "startedTurn": true,
+      "visibleResponse": "PI_NANNY_RECEIVER_ACK_1",
+      "programStatus": "done"
+    }
+  },
+  "claude": {
+    "version": "2.1.353",
+    "separateEnter": {
+      "startedTurn": true,
+      "visibleResponse": "PI_NANNY_RECEIVER_ACK_4",
+      "programStatus": "done"
+    },
+    "initialEmptyPlaceholderRequiresDimStyle": true
+  },
+  "limitations": [
+    "No claim of actual product integration yet",
+    "Rex queued-byte receipt is not an agent acceptance receipt",
+    "The two input operations are not transactional",
+    "No user task instructions were sent in these disposable fixtures"
+  ]
+}

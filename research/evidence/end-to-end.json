@@ -1,0 +1,178 @@
+{
+  "observedAt": "2026-12-21T18:16:04.389170+00:00",
+  "scope": "Default extension file loaded by real pi TUI in Rex, with real Codex/Claude receiver TUIs and loopback fixture model responses",
+  "versions": {
+    "pi": "0.85.1",
+    "rex": "1.0.1",
+    "codex": "0.179.0",
+    "claude": "2.1.353"
+  },
+  "externalModelCalls": 0,
+  "defaultSourceDiscovery": {
+    "REX_BLOCKPresent": true,
+    "REX_SESSIONPresent": false,
+    "resolvedThroughExplicitBlock": true
+  },
+  "codex": {
+    "sourceEvent": 1,
+    "sourceResponse": "PI_NANNY_RECEIVER_ACK_11",
+    "receiverResponse": "PI_NANNY_RECEIVER_ACK_12",
+    "newReceiverTurnObserved": true
+  },
+  "claude": {
+    "sourceEvent": 2,
+    "sourceResponse": "PI_NANNY_RECEIVER_ACK_13",
+    "receiverResponse": "PI_NANNY_RECEIVER_ACK_14",
+    "newReceiverTurnObserved": true
+  },
+  "draftGuard": {
+    "guardUnchangedInQualifiedHead": true,
+    "sourceStatus": "Failed: Error: Nanny has a draft or unsupported composer",
+    "draftPreserved": "HUMAN_DRAFT_PI_NANNY"
+  },
+  "busyGuard": {
+    "surface": "real busy Codex, RexPort.ready",
+    "refusedBeforeNotificationWrite": true,
+    "acceptedFailureMessages": [
+      "Nanny has no idle status",
+      "Nanny is busy"
+    ]
+  },
+  "detach": {
+    "sourceResponse": "PI_NANNY_RECEIVER_ACK_17",
+    "sourceStatus": "Detached",
+    "receiverRemainedAt": "PI_NANNY_RECEIVER_ACK_14"
+  },
+  "negativeControl": {
+    "rawTextPlusImmediateEnterQueuedButDidNotStartCodex": true,
+    "explicitBracketedPastePlusSeparateEnterStartedCodex": true
+  },
+  "installation": {
+    "projectLocalInstall": true,
+    "subscriptionActiveAtQualification": true,
+    "liveUserPairStopNotificationObserved": true
+  },
+  "review": {
+    "sameModelIndependentReview": true,
+    "blockingFindings": 0,
+    "remainingNonblockingGaps": [
+      "Delayed source initialization across shutdown/replacement has no direct regression test",
+      "Readiness status record is not filtered by root/owner"
+    ]
+  },
+  "limitations": [
+    "No model-agnostic or OS-agnostic terminal delivery guarantee",
+    "Current initial Claude Try hint is refused",
+    "No queue or automatic replay for busy/draft/unknown targets",
+    "No Windows qualification"
+  ],
+  "fixtureRequests": [
+    {
+      "path": "/v1/responses",
+      "notification": true,
+      "sequence": 1
+    },
+    {
+      "path": "/v1/responses",
+      "notification": true,
+      "sequence": 2
+    },
+    {
+      "path": "/v1/messages?beta=true",
+      "notification": true,
+      "sequence": 3
+    },
+    {
+      "path": "/v1/messages?beta=true",
+      "notification": true,
+      "sequence": 4
+    },
+    {
+      "path": "/v1/messages?beta=true",
+      "notification": true,
+      "sequence": 5
+    },
+    {
+      "path": "/v1/responses",
+      "notification": false,
+      "sequence": 6
+    },
+    {
+      "path": "/v1/responses",
+      "notification": false,
+      "sequence": 7
+    },
+    {
+      "path": "/v1/responses",
+      "notification": false,
+      "sequence": 8
+    },
+    {
+      "path": "/v1/responses",
+      "notification": true,
+      "sequence": 9
+    },
+    {
+      "path": "/v1/responses",
+      "notification": true,
+      "sequence": 10
+    },
+    {
+      "path": "/v1/responses",
+      "notification": false,
+      "sequence": 11
+    },
+    {
+      "path": "/v1/responses",
+      "notification": true,
+      "sequence": 12
+    },
+    {
+      "path": "/v1/responses",
+      "notification": false,
+      "sequence": 13
+    },
+    {
+      "path": "/v1/messages?beta=true",
+      "notification": true,
+      "sequence": 14
+    },
+    {
+      "path": "/v1/messages?beta=true",
+      "notification": true,
+      "sequence": 15
+    },
+    {
+      "path": "/v1/responses",
+      "notification": true,
+      "sequence": 16
+    },
+    {
+      "path": "/v1/responses",
+      "notification": false,
+      "sequence": 17
+    },
+    {
+      "path": "/v1/responses",
+      "notification": true,
+      "sequence": 18
+    }
+  ],
+  "cleanup": {
+    "taskOwnedTestPanesClosed": true,
+    "loopbackFixtureServerStopped": true,
+    "userSourceAndNannyPanesPreserved": true
+  },
+  "privacy": "Local paths, runtime pane IDs, and pre-publication commit references omitted.",
+  "liveRecheck": {
+    "observedAt": "2026-12-21T18:32:37.938181+00:00",
+    "initialAttempt": "Refused compact Codex footer without separator before any input",
+    "fix": "Recognize the concrete two-line compact footer; keep draft/dialog refusal",
+    "sourceResponse": "PI_NANNY_LIVE_RECHECK_OK",
+    "sourceStatus": "HandedOff #1; agent receipt unconfirmed",
+    "receiverNotificationObserved": true,
+    "receiverNewTurnObserved": true,
+    "receiverReadSourcePane": true,
+    "privateRuntimeIdentifiersOmitted": true
+  }
+}
