@@ -4,7 +4,7 @@
     {
       "command": "pnpm check",
       "exitCode": 0,
-      "scope": "TypeScript, Effect diagnostics, lint, formatting, complexity, cycles, duplication, model simulation and 13 behavioral tests"
+      "scope": "TypeScript, Effect diagnostics, lint, formatting, complexity, cycles, duplication, and 13 behavioral tests"
     },
     {
       "command": "pnpm probe:lifecycle",
@@ -34,9 +34,6 @@
     "src/receiver.ts": "db77cc849bb686686b84700f3313d1b5302bd5ed09f3e143b3962bb16c2f0cbe",
     "test/nanny.test.ts": "1a67bd8ec35833c8ff83b9903aed9bbe8f7c7fac66d59ce6c653c263bdc5b9f9",
     "research/probes/startup-cost.ts": "56ed8c3ce776d7182394ddb0feb4b99a78e8692e2d2956264b80e5664cd7d7f8",
-    "research/probes/pi-lifecycle.ts": "94ce183485eadf97cd14bbf135a58473205f8261e248dc7cdf020d090c79a12f",
-    "models/nanny.qnt": "87f034bb00eb81a282bd74d8bebaf6e90f70da65c31bf0a9d4f24f1cadb22587",
-    "models/retry_counterexample.qnt": "5a345752a3f23e0d0998198a1149045e7689d03acf70843a6bff77c4362c9ebf",
-    "scripts/check-models.mjs": "12884dd246677f95f70ec343e25aeecf9043e7d3d4a5ff5d644ca6f48d8ebc75"
+    "research/probes/pi-lifecycle.ts": "94ce183485eadf97cd14bbf135a58473205f8261e248dc7cdf020d090c79a12f"
   }
 }

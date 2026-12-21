@@ -57,8 +57,6 @@ pnpm check
 pnpm probe:lifecycle
 ```
 
-`pnpm check` includes TypeScript, strict Effect diagnostics, lint, formatting, complexity, cycles, duplication, 13 behavioral tests, and the bounded formal model. The lifecycle probe loads the actual extension in real offline SDK sessions. It executes attach/detach commands and checks one notification for normal completion, retry, queued continuation, and an aborted result.
-
-The [formal model](models/nanny.qnt) samples 1,000 bounded traces and requires every observation to be reached. An unsafe replay variant must produce a duplicate receipt. Simulation is not an exhaustive proof or an implementation guarantee.
+`pnpm check` includes TypeScript, strict Effect diagnostics, lint, formatting, complexity, cycles, duplication, and 13 behavioral tests. The lifecycle probe loads the actual extension in real offline SDK sessions. It executes attach/detach commands and checks one notification for normal completion, retry, queued continuation, and an aborted result.
 
 See [CHECKS.md](CHECKS.md), [verification evidence](research/evidence/verification.json), [tooling provenance](docs/tooling.md), and the earlier [research report](docs/research.md).

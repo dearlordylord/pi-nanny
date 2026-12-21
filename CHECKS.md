@@ -5,9 +5,9 @@ Audience: contributors and build maintainers.
 Status: active local implementation checks.
 Authority: maintained workflow guidance adapted from Huly MCP and Jev/Hapsland.
 Expected use: select checks for the changed artifact and report only checks actually run.
-Lifecycle: review on product-boundary, dependency, or model changes.
+Lifecycle: review on product-boundary or dependency changes.
 
-`pnpm check` runs TypeScript, strict Effect diagnostics, Oxlint with warnings rejected, formatting, cyclomatic complexity, import cycles, duplication, and Quint typechecking plus bounded simulation with a negative retry variant. It checks product source, tests, research tooling and the formal proposal. `pnpm test` runs deterministic behavioral cases through explicit Rex ports.
+`pnpm check` runs TypeScript, strict Effect diagnostics, Oxlint with warnings rejected, formatting, cyclomatic complexity, import cycles, duplication, and behavioral tests. It checks product source, tests, and research tooling. `pnpm test` runs deterministic behavioral cases through explicit Rex ports.
 
 `pnpm probe:lifecycle` exercises real pi 0.85.1 session and extension dispatch with a deterministic offline provider. It covers normal completion, follow-up queued at `agent_end`, automatic retry, and an aborted provider result. It loads the actual product extension with an explicit Rex port, issues real attach/detach commands, and asserts one product notification in each case. It makes no live model calls and does not establish terminal UI delivery or physical Escape behavior.
 

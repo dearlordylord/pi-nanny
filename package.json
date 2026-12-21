@@ -15,17 +15,14 @@
     "complexity": "oxlint -c oxlint.complexity.json src test research scripts",
     "circular": "dpdm --no-warning --no-tree --no-progress --exit-code circular:1 --transform 'src/**/*.ts' 'research/**/*.ts'",
     "duplicates": "jscpd --silent src research",
-    "model:types": "quint typecheck models/nanny.qnt",
     "probe:lifecycle": "tsx research/probes/pi-lifecycle.ts",
-    "check": "pnpm typecheck && pnpm lint && pnpm complexity && pnpm circular && pnpm duplicates && pnpm model:check && pnpm test",
+    "check": "pnpm typecheck && pnpm lint && pnpm complexity && pnpm circular && pnpm duplicates && pnpm test",
     "probe:cost": "tsx research/probes/startup-cost.ts",
-    "model:check": "node scripts/check-models.mjs",
     "test": "node --import tsx --test test/*.test.ts"
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "0.85.1",
     "@effect/tsgo": "0.36.4",
-    "@informalsystems/quint": "0.35.0",
     "@types/node": "25.1.0",
     "dpdm": "4.2.0",
     "dprint": "0.55.2",

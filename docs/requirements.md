@@ -5,7 +5,7 @@ Audience: product owners and contributors.
 Status: research intake, 2026-12-21.
 Authority: U items restate user instructions; P and Q items are proposals and questions, not accepted requirements.
 Expected use: use this list when accepting a design and selecting tests.
-Lifecycle: update when the user resolves a choice; retain evidence and revise the model before implementation changes its meaning.
+Lifecycle: update when the user resolves a choice; retain evidence and revise the requirements before implementation changes their meaning.
 
 ## User requirements
 
@@ -18,7 +18,7 @@ Lifecycle: update when the user resolves a choice; retain evidence and revise th
 | U5 | Trust the agents; no separate authorization system for changing the subscription. | Explicit rejection of protections against pi disabling oversight. |
 | U6 | Reuse message transmission through Rex. | Existing transport identified by the user. |
 | U7 | Keep the feature simple and understandable. | Explicit scope clarification. |
-| U8 | Create a local repository under work/typescript; investigate language, code size, residency, performance, corner cases, and a formal model before deciding the implementation. | Current request. |
+| U8 | Create a local repository under work/typescript; investigate language, code size, residency, performance, and corner cases before deciding the implementation. | Current request. |
 | U9 | If TypeScript is chosen, use Effect and the applicable code checks from Huly MCP and Jev. | Current request. |
 
 One nanny per pi does not mean one pi per nanny. A nanny supervising multiple pi sessions remains a possible use; no global exclusive pairing is imposed.

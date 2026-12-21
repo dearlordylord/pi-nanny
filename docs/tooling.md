@@ -19,7 +19,6 @@ Checks were adapted from [Huly MCP](https://github.com/dearlordylord/huly-mcp) a
 | Cyclomatic complexity <= 8 | Huly MCP | Research probes; borrowed linter implementation itself is excluded. |
 | Dependency cycle detection | Huly MCP | Research TypeScript imports. |
 | Duplicate-code threshold 2% | Huly MCP | Research TypeScript. |
-| Model typecheck and simulation | Huly MCP precedent, Quint skill workflow | Proposal model; simulations have bounded, non-proof claims. |
 | Focused checks, process-boundary evidence, finite deadlines | Hapsland CHECKS.md | Do not replace terminal acceptance tests with mocks or typechecks. |
 
 The borrowed plugin is formatted locally. Its negative-index literals are exempted from magic-number warnings only in that plugin file; authored product/research TypeScript keeps the rule. The plugin's Huly-domain schema message is unused because this phase defines no product schema. Rename/adapt it when introducing the actual domain schema owner.

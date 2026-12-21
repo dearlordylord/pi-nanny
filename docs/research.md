@@ -5,7 +5,7 @@ Audience: product owners and contributors.
 Status: research proposal, 2026-12-21.
 Authority: advisory design and observed evidence; requirements.md identifies accepted user requirements.
 Expected use: choose a delivery policy, attach interface, and implementation scope using the evidence below.
-Lifecycle: review when the user chooses a scope, pi/Rex changes, or terminal delivery is qualified. Update model and requirements before implementing different semantics.
+Lifecycle: review when the user chooses a scope, pi/Rex changes, or terminal delivery is qualified. Update requirements before implementing different semantics.
 
 ## Recommendation
 
@@ -65,7 +65,7 @@ Consider the indistinguishable cases after a connection drops:
 1. Rex queued the notification and the nanny started a turn, but the response was lost.
 2. Rex never queued the notification.
 
-The sender sees the same error. Retrying helps case 2 and duplicates case 1. No language, extra process, or durable local queue removes this ambiguity without a receiver receipt or receiver-side deduplication. The formal model makes this distinction explicit.
+The sender sees the same error. Retrying helps case 2 and duplicates case 1. No language, extra process, or durable local queue removes this ambiguity without a receiver receipt or receiver-side deduplication.
 
 A practical first version can promise one bounded attempt and a visible unknown/failure outcome. Stronger delivery requires new behavior, not just another retry loop. This is a product choice still awaiting acceptance.
 
@@ -98,27 +98,9 @@ These are planning ranges, not measured production line counts or delivery-time 
 | --- | --- | --- |
 | Small extension, one owner, explicit target, one bounded attempt | Roughly 200–500 production lines | Focused transition tests, disposable Codex/Claude TUI probes, packaging and help. |
 | External control CLI plus durable binding/status and runtime identity | Roughly 500–1,200 production lines total | Filesystem race/restart tests, two-process tests, control receipts and lifecycle cleanup. |
-| Durable retry and confirmed receiver receipt across restarts | Beyond the small extension; no useful estimate until the receiver protocol is selected | Receiver adapters, duplicate suppression, durable queue, recovery, multi-source ordering and new model properties. |
+| Durable retry and confirmed receiver receipt across restarts | Beyond the small extension; no useful estimate until the receiver protocol is selected | Receiver adapters, duplicate suppression, durable queue, recovery, multi-source ordering and new behavior checks. |
 
 The small feature has little algorithmic complexity. Most possible growth comes from specifying what “delivered” means, modifying bindings across processes, and surviving restarts. Those guarantees should be chosen explicitly before building infrastructure.
-
-## Formal model scope
-
-[nanny.qnt](../models/nanny.qnt) models one shared-state subscription coordinator and nondeterministic transport outcomes. Opaque nanny IDs range over two candidates, binding generations and source runs are bounded for simulation. Ghost audit state and the transport set are analysis instruments, not proposed runtime data structures.
-
-The proposed policy permits cancellation of unsent old work on a new run or reassignment. An already submitted notification can reach the old nanny after detach. Late results may complete transport but must not replace a newer active notice. This is one concrete policy under study, not yet an accepted product contract.
-
-The model checks dispatch under the current binding, no dispatch before settlement, no repeated attempt under the no-replay policy, and receipt only after an attempt. Reachability observations cover subscription changes, start/settle, submission, successful handoff, ambiguity, stale results, and late old-nanny handoff.
-
-`pnpm model:check` also checks that stale async results cannot overwrite a newer notice and that the no-replay proposal does not produce duplicate receipts. The deterministic 1,000-trace simulation reached every declared observation without violating the combined safety predicate. Both ambiguous-but-received and ambiguous-but-lost cases were reached.
-
-The deliberately unsafe [retry variant](../models/retry_counterexample.qnt) requeues an unknown-outcome notice. It produces a concrete `duplicateReceipt: true` counterexample. The check requires that specific evidence and an invariant violation, so a parser failure cannot masquerade as a successful negative check. See the [model receipt](../research/evidence/model-receipt.json), [simulation output](../research/evidence/model-simulation.txt), and [counterexample trace](../research/evidence/retry-counterexample.txt).
-
-The six meaningful operations are attach, detach, start, settle, submit, and transport result. Notification absence and four delivery phases describe the active notice. The transport set permits late outcomes of notices already submitted; it is not a proposed durable queue. This is a small coordination problem. State-space size alone is not an engineering effort or runtime-performance measure.
-
-Bounded termination is expected once the run/generation limits are exhausted. Short traces must not be advertised as indefinite-service liveness. Random simulation is not exhaustive model checking or a proof. No Apalache verification is run.
-
-The model omits process identity discovery, human drafts, terminal editor behavior, real failure timing, shutdown/restart persistence, host routing, and multiple sources sharing one recipient. Definitive write rejection and retry after a proven non-delivery are not separate transitions. It cannot qualify an implementation of those boundaries. Update it before changing replay/cancellation semantics.
 
 ## Prior art used
 
