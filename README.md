@@ -41,7 +41,7 @@ node /absolute/path/dist/cli.js runtime-hook /absolute/path/source.json
 
 The command reads the runtime's unchanged hook JSON from stdin, waits for storage acknowledgement and returns. Hooks do not wait for the source to become idle. Codex/Claude final waiting is confirmed independently through fresh native Rex events. Shared Codex daemon/remote hooks are rejected because their ancestry does not establish a client pane.
 
-For Pi set `NANNY_CONFIG` to a config with `kind: "pi"` and load this package's `src/extension.ts` through Pi's normal extension mechanism. The extension registers its actual process, sends authoritative lifecycle events to the same controller, and preserves `/nanny attach TARGET_ID`, `/nanny detach` and `/nanny status`. `NANNY_INSTANCE` can select an already registered Pi instance when automatic enrollment is unnecessary.
+For Pi set `NANNY_CONFIG` to a config with `kind: "pi"` and load this package's `src/extension.ts` through Pi's normal extension mechanism. The extension registers its actual process, sends authoritative lifecycle events to the same controller, and preserves `/nanny attach TARGET_ID`, `/nanny detach` and `/nanny status`. `NANNY_INSTANCE` can select an already registered Pi instance. Each Pi session revalidates that descriptor and obtains a fresh registration token.
 
 Receivers must also be registered current runtimes. They may use the same automatic SessionStart registration. An operator may explicitly register a verified descriptor from a JSON file with `register FILE`; native descriptors include the immutable lsof executable, PID, ps start and TTY, and Docker descriptors include inner process details. Self-binding and known subscription cycles are rejected.
 

@@ -132,3 +132,35 @@ void test("test Layer injects draft refusal and ambiguous Enter without replay",
   assert.equal(requests.filter((row) => row.operation.type === "paste").length, 1)
   service.close()
 })
+
+void test("routing aliases replace one physical pane and close its old watch", async () => {
+  const { service, watchers } = await setup()
+  await service.register(instance)
+  await service.register({
+    ...instance,
+    id: "alias",
+    address: { ...instance.address, server: "localhost", sessionId: "another-route" }
+  })
+  assert.equal(watchers[0]?.closed, true)
+  assert.equal(watchers[1]?.closed, false)
+  assert.throws(() => service.controller.status("source"), /Unknown registration/)
+  assert.throws(() => service.controller.attach("alias", "alias"), /self/i)
+  watchers[0]?.lost()
+  assert.equal(service.controller.status("alias").instance.id, "alias")
+  service.close()
+  assert.equal(watchers[1]?.closed, true)
+})
+void test("target alias replacement releases bindings to the old pane owner", async () => {
+  const { service, watchers } = await setup()
+  await service.register(instance)
+  const target = { ...instance, id: "target", address: { ...instance.address, blockId: "block:target" } }
+  await service.register(target)
+  service.controller.attach("source", "target")
+  await service.register({ ...target, id: "alias", address: { ...target.address, server: "localhost" } })
+  assert.equal(watchers[1]?.closed, true)
+  assert.equal(service.controller.status("source").binding, undefined)
+  assert.throws(() => service.controller.status("target"), /Unknown registration/)
+  service.controller.attach("source", "alias")
+  assert.equal(service.controller.status("source").binding?.target.id, "alias")
+  service.close()
+})

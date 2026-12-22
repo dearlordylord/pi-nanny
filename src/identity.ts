@@ -58,7 +58,8 @@ export async function verifyIdentity(instance: RegisteredInstance, rex: RexApi):
       throw new Error("Outer Docker pane owner changed")
   }
 }
-async function verifyNativePane(instance: RegisteredInstance, rex: RexApi) {
+export async function verifyNativePane(instance: RegisteredInstance, rex: RexApi) {
+  if (["", "?", "??"].includes(instance.identity.tty)) throw new Error("Runtime has no terminal")
   const raw = await Effect.runPromise(rex.request(instance.address, { type: "process" }))
   const process = Schema.decodeUnknownSync(Schema.fromJsonString(Processes))(raw)
   if (process.foreground?.pid !== instance.identity.pid && process.child?.pid !== instance.identity.pid)
@@ -101,15 +102,14 @@ export async function attest(instance: RegisteredInstance, rex: RexApi): Promise
 }
 
 function qualifyAgent(kind: string, executable: string, args: string): void {
-  if (/(?:^|\s)app-server(?:\s|$)|(?:^|\s)--remote(?:=|\s|$)/u.test(args))
-    throw new Error("Shared Codex daemon mode is unsupported")
-  const qualified =
-    kind === "codex"
-      ? /(?:^|\/)codex$/u.test(executable)
-      : kind === "claude"
-        ? /(?:^|\/)claude$|\/claude\/versions\/|\/\.local\/share\/claude\/versions\//u.test(executable)
-        : qualifiedPi(executable, args)
-  if (!qualified) throw new Error("Process is not a qualified agent executable")
+  if (!qualifiedAgent(kind, executable, args)) throw new Error("Process is not a qualified agent executable")
+}
+export function qualifiedAgent(kind: string, executable: string, args: string): boolean {
+  return kind === "codex"
+    ? /(?:^|\/)codex$/u.test(executable)
+    : kind === "claude"
+      ? /(?:^|\/)claude$|\/claude\/versions\/|\/\.local\/share\/claude\/versions\//u.test(executable)
+      : qualifiedPi(executable, args)
 }
 
 export async function withPaneOwner(instance: RegisteredInstance, rex: RexApi): Promise<RegisteredInstance> {

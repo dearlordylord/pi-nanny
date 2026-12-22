@@ -1,9 +1,9 @@
 import { readFile, readlink } from "node:fs/promises"
 import { Schema } from "effect"
 import { client } from "./http.js"
-import { AgentKind, InstanceId, RexAddress } from "./model.js"
+import { AgentKind, InstanceId, RexAddress, RegisteredInstance } from "./model.js"
 import type { VerifiedProcessIdentity } from "./model.js"
-import { nativeSnapshot } from "./identity.js"
+import { nativeSnapshot, qualifiedAgent } from "./identity.js"
 import { command } from "./transport.js"
 const Config = Schema.Struct({
   id: InstanceId,
@@ -28,13 +28,8 @@ async function ancestor(kind: string): Promise<number> {
   while (pid > 1 && !seen.has(pid)) {
     seen.add(pid)
     const args = (await command("ps", ["-p", String(pid), "-o", "args="])).trim()
-    if (/(?:^|\s)app-server(?:\s|$)|(?:^|\s)--remote(?:=|\s|$)/u.test(args))
-      throw new Error("Shared Codex daemon hooks are unsupported")
-    if (
-      new RegExp(`(?:^|[/\\s])${kind}(?:\\s|$)`, "u").test(args) ||
-      (kind === "claude" && /\/claude\/versions\//u.test(args))
-    )
-      return pid
+    const executable = args.split(/\s+/u)[0] ?? ""
+    if (qualifiedAgent(kind, executable, args)) return pid
     pid = Number((await command("ps", ["-p", String(pid), "-o", "ppid="])).trim())
   }
   throw new Error("No qualified agent ancestor")
@@ -88,13 +83,39 @@ async function runtimeIdentity(pid: number, containerId: string | undefined): Pr
     tty: await readlink(`/proc/${pid}/fd/0`)
   }
 }
-export async function enrollPi(path: string, enrollmentRevision: number, enrollmentEpoch: string): Promise<string> {
+export interface PiEnrollment {
+  readonly id: string
+  readonly registration: string
+}
+async function enrollPiInstance(
+  instance: RegisteredInstance,
+  enrollmentRevision: number,
+  enrollmentEpoch: string
+): Promise<PiEnrollment> {
+  if (instance.kind !== "pi") throw new Error("Pi config must select kind pi")
+  const response = await client({ op: "register", instance: { ...instance, enrollmentRevision, enrollmentEpoch } })
+  const registration = Schema.decodeUnknownSync(
+    Schema.fromJsonString(Schema.Struct({ result: Schema.Struct({ registration: Schema.String }) }))
+  )(response).result.registration
+  return { id: instance.id, registration }
+}
+export async function enrollPi(
+  path: string,
+  enrollmentRevision: number,
+  enrollmentEpoch: string
+): Promise<PiEnrollment> {
   const config = Schema.decodeUnknownSync(Schema.fromJsonString(Config))(await readFile(path, "utf8"))
-  if (config.kind !== "pi") throw new Error("Pi config must select kind pi")
   const identity = await runtimeIdentity(process.pid, config.containerId)
-  await client({
-    op: "register",
-    instance: { id: config.id, kind: "pi", address: config.address, identity, enrollmentRevision, enrollmentEpoch }
-  })
-  return config.id
+  return enrollPiInstance(
+    { id: config.id, kind: config.kind, address: config.address, identity },
+    enrollmentRevision,
+    enrollmentEpoch
+  )
+}
+export async function renewPi(id: string, enrollmentRevision: number, enrollmentEpoch: string): Promise<PiEnrollment> {
+  const response = await client({ op: "status", id })
+  const instance = Schema.decodeUnknownSync(
+    Schema.fromJsonString(Schema.Struct({ result: Schema.Struct({ instance: RegisteredInstance }) }))
+  )(response).result.instance
+  return enrollPiInstance(instance, enrollmentRevision, enrollmentEpoch)
 }

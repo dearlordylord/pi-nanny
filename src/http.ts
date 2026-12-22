@@ -52,7 +52,7 @@ async function dispatch(service: Service, request: Request): Promise<unknown> {
   switch (request.op) {
     case "register":
       await service.register(request.instance)
-      return { stored: true }
+      return { stored: true, registration: service.controller.status(request.instance.id).registration }
     case "hook":
       await service.event(request.id, request.event, request.origin)
       return { stored: true }

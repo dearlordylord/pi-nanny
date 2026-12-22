@@ -2,7 +2,7 @@
 
 One package preserves the Pi TypeScript extension and `/nanny` command, adds a compiled JavaScript CLI, and moves all bindings and delivery decisions into one explicitly started Mac controller. State is ephemeral.
 
-The controller owns schema-derived registered instances with explicit Rex addresses, native/Docker identities, one optional binding per source, binding generation, source activity version, pending outcome candidate, delivery result, last bounded attempt result, and target occupancy keyed by server/block. A registration carries a controller epoch/incarnation token. Pi session enrollment has a separate local revision within its module epoch. A stale facade cannot detach or submit against a replacement registration.
+The controller owns schema-derived registered instances with explicit Rex addresses, native/Docker identities, one optional binding per source, binding generation, source activity version, pending outcome candidate, delivery result, last bounded attempt result, and target occupancy keyed by stable block ID within the single Mac Rex server. A registration carries a controller epoch/incarnation token. Pi session enrollment has a separate local revision within its module epoch. Every Pi session, including NANNY_INSTANCE reuse, obtains a fresh verified registration and captures the token returned by registration. A stale facade cannot detach or submit against a replacement registration.
 
 `lastAttempt` retains Unknown after bytes may have been written even when a later input or detach has invalidated the binding. Late callbacks never overwrite a newer binding's result. There is no durable history or automatic replay.
 

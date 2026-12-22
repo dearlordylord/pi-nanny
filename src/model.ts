@@ -66,5 +66,5 @@ export interface SourceState {
   result: DeliveryResult
 }
 export function paneKey(address: RexAddress): string {
-  return JSON.stringify([address.server, address.blockId])
+  return address.blockId
 }

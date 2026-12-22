@@ -92,7 +92,6 @@ async function observe(scenario: Scenario, root: string) {
       },
       event: async (type) => {
         controller.event("source", type === "start" ? { type } : { type, outcome: "unknown" })
-        // Observe asynchronous delivery without a timing-based settlement decision.
         while (controller.status("source").result._tag === "Attached" && type === "settled")
           await new Promise<void>((resolve) => setImmediate(resolve))
       },

@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto"
-import { Schema } from "effect"
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent"
-import { enrollPi } from "./enrollment.js"
+import { enrollPi, renewPi } from "./enrollment.js"
 import { client } from "./http.js"
 export interface PiController {
   readonly attach: (target: string) => Promise<void>
@@ -18,16 +17,19 @@ export class PiConnection {
     this.current = undefined
     try {
       await previous?.detach()
-    } catch {
-      /* A stale controller registration is already detached. */
-    }
+    } catch {}
   }
   async start(connect: (version: number) => Promise<PiController>): Promise<boolean> {
     const version = this.lifecycle + 1
     await this.clear()
     if (version !== this.lifecycle) return false
     const connected = await connect(version)
-    if (version !== this.lifecycle) return false
+    if (version !== this.lifecycle) {
+      try {
+        await connected.detach()
+      } catch {}
+      return false
+    }
     this.current = connected
     return true
   }
@@ -68,15 +70,15 @@ export function registerNanny(pi: ExtensionAPI, connect: (version: number) => Pr
 export default function extension(pi: ExtensionAPI) {
   const enrollmentEpoch = randomUUID()
   registerNanny(pi, async (version) => {
-    const id =
+    const configured = process.env.NANNY_INSTANCE
+    const enrollment =
       process.env.NANNY_CONFIG === undefined
-        ? process.env.NANNY_INSTANCE
+        ? configured === undefined
+          ? undefined
+          : await renewPi(configured, version, enrollmentEpoch)
         : await enrollPi(process.env.NANNY_CONFIG, version, enrollmentEpoch)
-    if (id === undefined) throw new Error("Set NANNY_INSTANCE to the registered Pi instance ID")
-    const response = await client({ op: "status", id })
-    const registration = Schema.decodeUnknownSync(
-      Schema.fromJsonString(Schema.Struct({ result: Schema.Struct({ registration: Schema.String }) }))
-    )(response).result.registration
+    if (enrollment === undefined) throw new Error("Set NANNY_INSTANCE to the registered Pi instance ID")
+    const { id, registration } = enrollment
     return {
       attach: async (target) => {
         await client({ op: "attach", id, target, registration })
