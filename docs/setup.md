@@ -1,6 +1,6 @@
-# Set up a worker and reviewer
+# Set up goal supervision
 
-Run the controller on a Mac. Give each participating Rex pane its own registration ID and configuration file. This guide uses `worker` for the source and `reviewer` for the receiver.
+Run the controller on a Mac. Give each participating Rex pane its own registration ID and configuration file. This guide uses `worker` for the source and `reviewer` for its supervising agent, which receives notifications.
 
 ## Requirements
 
@@ -137,6 +137,26 @@ export NANNY_URL=http://host.docker.internal:7391
 The client accepts this hostname, but reachability depends on the Docker networking setup. The controller still binds Mac loopback. This configuration does not add support for another machine's Rex server.
 
 Enrollment verifies the inner agent process, its terminal, and the Mac pane's outer owner. It then emits a temporary output-only OSC challenge to prove correspondence with that exact Rex pane. It does not type a challenge into the agent's prompt.
+
+## Give the supervisor a goal
+
+Give the supervising agent the worker's goal and criteria for completion before attaching the pair. For example:
+
+```text
+Supervise the agent registered as worker toward this goal: <your goal>.
+The work is complete when: <observable completion criteria>.
+
+When RoboNanny reports that worker stopped, run nanny capture worker.
+Compare the work with the goal and check the evidence for completion.
+If work remains, use Rex to send worker a concrete next instruction.
+Use nanny status worker to read its explicit Rex server, session and block address.
+If the worker is blocked, report the blocker and what decision is needed.
+Call the work complete only when the completion criteria are met.
+```
+
+The supervisor keeps the goal in its own context and uses its normal Rex tools to send follow-up instructions. RoboNanny's CLI manages registration, attachment, status, and capture. It does not add a `/goal` slash command to the worker.
+
+This workflow applies to Pi, Codex CLI, and Claude Code workers. Codex CLI or Claude Code can be the supervisor.
 
 ## Attach and inspect
 

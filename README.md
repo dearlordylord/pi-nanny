@@ -4,23 +4,31 @@
 
 # RoboNanny
 
-RoboNanny sends a prompt to Codex CLI or Claude Code when Pi, Codex CLI, or Claude Code stops and waits for input in a [Rex](https://www.superlogical.com/rex) terminal.
+Goal supervision for coding agents.
 
-For example, attach a Pi worker to a Claude Code reviewer. When the worker stops, the reviewer receives a prompt with `nanny capture worker` so it can read the worker's terminal. You decide what the reviewer should do with that information.
+RoboNanny gives Pi, Codex CLI, and Claude Code a supervising agent in [Rex](https://www.superlogical.com/rex). When a worker stops and waits for input, RoboNanny prompts its supervisor to read the worker's terminal. You give the supervisor the goal and ask it to check the result and send the worker back to unfinished work.
+
+For example, attach a Pi worker to a Claude Code supervisor. When Pi stops, Claude receives a prompt with `nanny capture worker`. It can check what Pi did against your goal and use Rex to give Pi the next instruction.
 
 RoboNanny requires Rex and an explicitly started Mac controller. The controller checks both agents' processes, watches for stop events, and submits the notification through the Rex CLI.
 
 ## Supported agents
 
-| Agent | Sends stop notifications | Receives notification prompts |
+| Agent | Worker | Supervisor |
 | --- | --- | --- |
 | [Pi](https://pi.dev/) | Yes | No |
 | Codex CLI, local/direct mode | Yes | Yes |
 | Claude Code | Yes | Yes |
 
-You can pair Codex with Codex, Codex with Claude Code, or Claude Code with Claude Code. Each source has one receiver at a time. Self-pairing and notification cycles are rejected.
+The same goal-supervision workflow covers every supported worker. Codex CLI and Claude Code can supervise each other or another instance of themselves. Each worker has one supervisor at a time. Self-pairing and notification cycles are rejected.
 
 The controller supports native Mac agents and Docker agents in Rex panes on that Mac. Shared Codex daemon/remote hooks and agents on independent remote Rex servers are unsupported. Recognition depends on the agent's process, lifecycle events, and terminal UI. See [setup and runtime requirements](docs/setup.md).
+
+## Why /goal
+
+RoboNanny started as a way to bring back the `/goal` workflow from Codex's Astra sessions and use it with every supported worker. It uses a separate supervising agent in Rex to check the work and decide what remains.
+
+The goal lives in the supervisor's instructions. RoboNanny sends the stop prompt that starts each check. See [how to give the supervisor a goal](docs/setup.md#give-the-supervisor-a-goal).
 
 ## Build from source
 
@@ -34,7 +42,7 @@ pnpm build
 node dist/cli.js serve 7391
 ```
 
-Keep the controller running. Follow [the setup guide](docs/setup.md) to put `nanny` on each agent's `PATH`, register the worker and reviewer, and configure their runtime hooks.
+Keep the controller running. Follow [the setup guide](docs/setup.md) to put `nanny` on each agent's `PATH`, register the worker and supervisor, and configure their runtime hooks. The examples use `reviewer` as the supervisor's registration ID.
 
 Once both agents are registered, attach them from another shell:
 

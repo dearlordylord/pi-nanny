@@ -10,7 +10,7 @@ The blue plush bunny is RoboNanny's mascot. `bunny.svg` is the editable vector m
 | `icon-32.png` | Transparent 32 px icon |
 | `social-preview.png` | 1280 × 640 repository preview card |
 
-Use the name **RoboNanny** in prose, `robonanny` for the repository and package, and `nanny` for the command. Keep the bunny's outline, floppy ear, collar, and red gag when resizing it.
+Use the name **RoboNanny** in prose, `robonanny` for the repository and package, and `nanny` for the command. The tagline is "Goal supervision for coding agents." Keep the bunny's outline, floppy ear, collar, and red gag when resizing it.
 
 The palette is blue `#59a1db`, pink `#fb98ac`, cream `#fbe9cb`, red `#fc2827`, and near-black `#070707`. Backgrounds should leave the black outline visible.
 
