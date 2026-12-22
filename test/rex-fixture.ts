@@ -1,10 +1,17 @@
 import { Effect, Layer } from "effect"
+import type { IdentityApi } from "../src/identity.js"
 import { Identity } from "../src/identity.js"
 import { Rex, RexError } from "../src/rex.js"
 import type { RexOperation } from "../src/rex.js"
 import type { RexAddress } from "../src/model.js"
 import type { StatusRecord } from "../src/runtime.js"
-export function rexFixture() {
+export function rexFixture(
+  hooks: {
+    readonly verify?: IdentityApi["verify"]
+    readonly request?: (address: RexAddress, operation: RexOperation) => void
+  } = {}
+) {
+  const observe = hooks.request ?? (() => {})
   const requests: { address: RexAddress; operation: RexOperation }[] = []
   const watchers: { address: RexAddress; receive: (event: unknown) => void; lost: () => void; closed: boolean }[] = []
   const statuses = new Map<string, readonly StatusRecord[]>()
@@ -14,6 +21,7 @@ export function rexFixture() {
     request: (address, operation) =>
       Effect.suspend(() => {
         requests.push({ address, operation })
+        observe(address, operation)
         const failure = failures.get(operation.type)
         if (failure !== undefined) return Effect.fail(new RexError({ operation: operation.type, cause: failure }))
         switch (operation.type) {
@@ -41,7 +49,7 @@ export function rexFixture() {
       })
   })
   const identityLayer = Layer.succeed(Identity, {
-    verify: () => Effect.void,
+    verify: hooks.verify ?? (() => Effect.void),
     attest: () => Effect.void,
     owner: (instance) => Effect.succeed(instance)
   })
