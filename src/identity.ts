@@ -1,7 +1,9 @@
 import { randomBytes } from "node:crypto"
-import { Schema } from "effect"
+import { Context, Data, Effect, Layer, Schema } from "effect"
 import type { RegisteredInstance, VerifiedProcessIdentity } from "./model.js"
-import { command, rexCall } from "./transport.js"
+import { Rex } from "./rex.js"
+import type { RexApi } from "./rex.js"
+import { command } from "./transport.js"
 const nonceBytes = 32
 const Container = Schema.Array(Schema.Struct({ Id: Schema.String }))
 const Runtime = Schema.Struct({
@@ -43,21 +45,21 @@ export async function nativeSnapshot(pid: number) {
   const args = (await command("ps", ["-p", String(pid), "-o", "args="])).trim()
   return { start, tty, executable, args }
 }
-export async function verifyIdentity(instance: RegisteredInstance): Promise<void> {
+export async function verifyIdentity(instance: RegisteredInstance, rex: RexApi): Promise<void> {
   const { identity } = instance
   const current = identity._tag === "Docker" ? await dockerRuntime(identity) : await nativeSnapshot(identity.pid)
   qualifyAgent(instance.kind, current.executable, current.args)
   if (current.start !== identity.start || current.executable !== identity.executable || current.tty !== identity.tty)
     throw new Error("Runtime identity changed")
-  if (identity._tag === "Native") await verifyNativePane(instance)
+  if (identity._tag === "Native") await verifyNativePane(instance, rex)
   else {
-    const current = await withPaneOwner(instance)
+    const current = await withPaneOwner(instance, rex)
     if (current.identity._tag !== "Docker" || current.identity.ownerPid !== identity.ownerPid)
       throw new Error("Outer Docker pane owner changed")
   }
 }
-async function verifyNativePane(instance: RegisteredInstance) {
-  const raw = await rexCall(instance.address, ["block", "call", "process", "{}"])
+async function verifyNativePane(instance: RegisteredInstance, rex: RexApi) {
+  const raw = await Effect.runPromise(rex.request(instance.address, { type: "process" }))
   const process = Schema.decodeUnknownSync(Schema.fromJsonString(Processes))(raw)
   if (process.foreground?.pid !== instance.identity.pid && process.child?.pid !== instance.identity.pid)
     throw new Error("Runtime is not in selected pane")
@@ -79,8 +81,8 @@ async function emit(instance: RegisteredInstance, text: string) {
     Buffer.from(text).toString("hex")
   ])
 }
-export async function attest(instance: RegisteredInstance): Promise<void> {
-  await verifyIdentity(instance)
+export async function attest(instance: RegisteredInstance, rex: RexApi): Promise<void> {
+  await verifyIdentity(instance, rex)
   if (instance.identity._tag === "Native") return
   const nonce = randomBytes(nonceBytes).toString("base64")
   try {
@@ -88,18 +90,19 @@ export async function attest(instance: RegisteredInstance): Promise<void> {
       instance,
       `\u001b]7501;state=idle:id=nanny-attest:app=nanny:msg=${Buffer.from(nonce).toString("base64")}\u001b\\`
     )
-    const raw = await rexCall(instance.address, ["block", "call", "program_status", "{}"])
+    const raw = await Effect.runPromise(rex.request(instance.address, { type: "status" }))
     const status = Schema.decodeUnknownSync(Schema.fromJsonString(Status))(raw)
     if (!status.records.some((record) => record.id === "nanny-attest" && record.msg === nonce))
       throw new Error("Pane attestation failed")
-    await verifyIdentity(instance)
+    await verifyIdentity(instance, rex)
   } finally {
     await emit(instance, "\u001b]7501;state=clear:id=nanny-attest\u001b\\")
   }
 }
 
 function qualifyAgent(kind: string, executable: string, args: string): void {
-  if (/app-server|--remote(?:=|\s|$)/u.test(args)) throw new Error("Shared Codex daemon mode is unsupported")
+  if (/(?:^|\s)app-server(?:\s|$)|(?:^|\s)--remote(?:=|\s|$)/u.test(args))
+    throw new Error("Shared Codex daemon mode is unsupported")
   const qualified =
     kind === "codex"
       ? /(?:^|\/)codex$/u.test(executable)
@@ -109,9 +112,9 @@ function qualifyAgent(kind: string, executable: string, args: string): void {
   if (!qualified) throw new Error("Process is not a qualified agent executable")
 }
 
-export async function withPaneOwner(instance: RegisteredInstance): Promise<RegisteredInstance> {
+export async function withPaneOwner(instance: RegisteredInstance, rex: RexApi): Promise<RegisteredInstance> {
   if (instance.identity._tag !== "Docker") return instance
-  const raw = await rexCall(instance.address, ["block", "call", "process", "{}"])
+  const raw = await Effect.runPromise(rex.request(instance.address, { type: "process" }))
   const process = Schema.decodeUnknownSync(Schema.fromJsonString(Processes))(raw)
   const owner = [process.foreground, process.child].find((row) => row?.name === "docker-tools")
   if (owner === undefined || owner === null) throw new Error("Docker pane has no qualified outer owner")
@@ -123,3 +126,23 @@ function qualifiedPi(executable: string, args: string): boolean {
     /(?:^|\/)node$/u.test(executable) && (args === "pi" || /pi-coding-agent\/dist\/(?:bundle\/)?cli\.js/u.test(args))
   )
 }
+export class IdentityError extends Data.TaggedError("IdentityError")<{ readonly cause: unknown }> {}
+export interface IdentityApi {
+  readonly verify: (instance: RegisteredInstance) => Effect.Effect<void, IdentityError>
+  readonly attest: (instance: RegisteredInstance) => Effect.Effect<void, IdentityError>
+  readonly owner: (instance: RegisteredInstance) => Effect.Effect<RegisteredInstance, IdentityError>
+}
+export class Identity extends Context.Service<Identity, IdentityApi>()("nanny/Identity") {}
+export const IdentityLive = Layer.effect(
+  Identity,
+  Effect.gen(function* () {
+    const rex = yield* Rex
+    const attempt = <A>(run: () => Promise<A>) =>
+      Effect.tryPromise({ try: run, catch: (cause) => new IdentityError({ cause }) })
+    return {
+      verify: (instance) => attempt(() => verifyIdentity(instance, rex)),
+      attest: (instance) => attempt(() => attest(instance, rex)),
+      owner: (instance) => attempt(() => withPaneOwner(instance, rex))
+    } satisfies IdentityApi
+  })
+)

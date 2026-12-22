@@ -1,20 +1,39 @@
+import { randomUUID } from "node:crypto"
 import { Controller } from "./controller.js"
-import type { SourceEvent } from "./controller.js"
-import { attest, verifyIdentity, withPaneOwner } from "./identity.js"
-import type { Outcome, RegisteredInstance, VerifiedProcessIdentity } from "./model.js"
+import type { ControllerPort, SourceEvent } from "./controller.js"
+import { Effect } from "effect"
+import { Identity } from "./identity.js"
+import { Rex } from "./rex.js"
+import type { Outcome, RegisteredInstance, SourceState, VerifiedProcessIdentity } from "./model.js"
 import { paneKey } from "./model.js"
-import { runtimePort, statusRecords, subscribe } from "./runtime.js"
-import type { TerminalEvent } from "./runtime.js"
-import { rexCall } from "./transport.js"
+import { receiverPort, statusRecords, subscribe } from "./runtime.js"
+import type { StatusRecord, TerminalEvent } from "./runtime.js"
 const lastRecord = -1
 interface Listener {
   readonly instance: RegisteredInstance
   close: () => void
   active: boolean
+  storingCandidates: number
   floor: string
 }
+interface ServiceIO {
+  readonly delivery: ControllerPort
+  readonly attest: (instance: RegisteredInstance) => Promise<void>
+  readonly verify: (instance: RegisteredInstance) => Promise<void>
+  readonly owner: (instance: RegisteredInstance) => Promise<RegisteredInstance>
+  readonly statuses: (instance: RegisteredInstance) => Promise<readonly StatusRecord[]>
+  readonly subscribe: (
+    instance: RegisteredInstance,
+    receive: (event: TerminalEvent) => void,
+    failed: () => void
+  ) => Promise<() => void>
+  readonly capture: (instance: RegisteredInstance) => Promise<string>
+}
 export class Service {
-  readonly controller = new Controller(runtimePort)
+  readonly controller: Controller
+  constructor(private readonly io: ServiceIO) {
+    this.controller = new Controller(io.delivery, randomUUID())
+  }
   private readonly listeners = new Map<string, Listener>()
   private readonly registering = new Set<string>()
   async register(candidate: RegisteredInstance): Promise<void> {
@@ -24,15 +43,17 @@ export class Service {
     this.registering.add(key)
     this.registering.add(candidate.id)
     try {
+      const existing = this.listeners.get(candidate.id)?.instance
+      if (olderEnrollment(candidate, existing)) throw new Error("Stale Pi session enrollment")
       await this.rejectLiveIdCollision(candidate)
-      const instance = await withPaneOwner(candidate)
-      await attest(instance)
+      const instance = await this.io.owner(candidate)
+      await this.io.attest(instance)
       this.remove(instance.id)
       for (const [id, entry] of this.listeners) if (paneKey(entry.instance.address) === key) this.remove(id)
       this.controller.register(instance)
-      const entry: Listener = { instance, close: () => {}, active: false, floor: "" }
+      const entry: Listener = { instance, close: () => {}, active: false, storingCandidates: 0, floor: "" }
       this.listeners.set(instance.id, entry)
-      entry.close = subscribe(
+      entry.close = await this.io.subscribe(
         instance,
         (event) => {
           void this.terminal(entry, event).catch(() => this.removeCurrent(entry))
@@ -48,7 +69,7 @@ export class Service {
     const existing = this.listeners.get(candidate.id)
     if (existing === undefined || paneKey(existing.instance.address) === paneKey(candidate.address)) return
     try {
-      await verifyIdentity(existing.instance)
+      await this.io.verify(existing.instance)
     } catch {
       this.removeCurrent(existing)
       return
@@ -78,11 +99,16 @@ export class Service {
       return
     }
     if (event.type !== "stop") return
-    await this.storeFloor(id, entry)
+    entry.storingCandidates += 1
+    try {
+      await this.storeFloor(id, entry)
+    } finally {
+      entry.storingCandidates -= 1
+    }
   }
   private async storeFloor(id: string, entry: Listener) {
     const before = this.controller.status(id)
-    const records = await statusRecords(entry.instance)
+    const records = await this.io.statuses(entry.instance)
     if (this.listeners.get(id) !== entry) return
     const current = this.controller.status(id)
     if (current.activity === before.activity && current.generation === before.generation)
@@ -100,16 +126,20 @@ export class Service {
       this.controller.event(instance.id, { type: "working" })
       return
     }
-    if (event.record.updated_at <= entry.floor) return
+    if (entry.storingCandidates !== 0 || event.record.updated_at <= entry.floor) return
     const before = this.controller.status(instance.id)
     const outcome = waitingOutcome(event.record.state, entry.active, before.candidate?.outcome)
     if (outcome === undefined) return
-    await verifyIdentity(instance)
-    const records = await statusRecords(instance)
-    if (!records.some((row) => row.state === event.record.state && row.updated_at === event.record.updated_at)) return
-    if (!this.current(entry, before.activity, before.generation)) return
+    await this.confirmTerminal(entry, event.record, before, outcome)
+  }
+  private async confirmTerminal(entry: Listener, record: StatusRecord, before: SourceState, outcome: Outcome) {
+    const { instance } = entry
+    await this.io.verify(instance)
+    const records = await this.io.statuses(instance)
+    if (!records.some((row) => row.state === record.state && row.updated_at === record.updated_at)) return
+    if (!this.current(entry, before.activity, before.generation) || entry.storingCandidates !== 0) return
     entry.active = false
-    entry.floor = event.record.updated_at
+    entry.floor = record.updated_at
     this.controller.event(instance.id, { type: "stop", outcome })
     await this.controller.confirm(instance.id, instance.kind, outcome)
   }
@@ -120,12 +150,12 @@ export class Service {
   }
   async capture(id: string): Promise<string> {
     const { instance } = this.controller.status(id)
-    await verifyIdentity(instance)
-    return rexCall(instance.address, ["capture", "--trim", "--unwrap"])
+    await this.io.verify(instance)
+    return this.io.capture(instance)
   }
 }
 export function waitingOutcome(state: string, active: boolean, candidate: Outcome | undefined): Outcome | undefined {
-  if (state === "done" && candidate !== undefined) return "completed"
+  if (state === "done" && candidate !== undefined) return candidate
   if (!active) return
   if (state === "error") return "failed"
   if (state === "idle") return candidate === "interrupted" ? "interrupted" : "unknown"
@@ -145,3 +175,28 @@ function sameContainer(left: VerifiedProcessIdentity, right: VerifiedProcessIden
   if (left._tag !== "Docker") return true
   return right._tag === "Docker" && left.containerId === right.containerId
 }
+
+function olderEnrollment(candidate: RegisteredInstance, existing: RegisteredInstance | undefined): boolean {
+  if (existing === undefined || candidate.enrollmentRevision === undefined || existing.enrollmentRevision === undefined)
+    return false
+  return (
+    candidate.enrollmentEpoch === existing.enrollmentEpoch &&
+    sameOrigin(candidate.identity, existing.identity) &&
+    candidate.enrollmentRevision < existing.enrollmentRevision
+  )
+}
+
+export const makeService = Effect.gen(function* () {
+  const rex = yield* Rex
+  const identity = yield* Identity
+  const verify = (instance: RegisteredInstance) => Effect.runPromise(identity.verify(instance))
+  return new Service({
+    delivery: receiverPort(rex, verify),
+    verify,
+    attest: (instance) => Effect.runPromise(identity.attest(instance)),
+    owner: (instance) => Effect.runPromise(identity.owner(instance)),
+    statuses: (instance) => statusRecords(instance, rex),
+    subscribe: (instance, receive, failed) => subscribe(instance, receive, failed, rex),
+    capture: (instance) => Effect.runPromise(rex.request(instance.address, { type: "capture" }))
+  })
+})

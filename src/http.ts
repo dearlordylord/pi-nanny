@@ -1,25 +1,39 @@
 import { createServer } from "node:http"
 import type { IncomingMessage } from "node:http"
 import { Schema } from "effect"
-import { RegisteredInstance, VerifiedProcessIdentity } from "./model.js"
-import { Service } from "./service.js"
+import { Attribution, InstanceId, RegisteredInstance, VerifiedProcessIdentity } from "./model.js"
+import type { Service } from "./service.js"
 const maxBodyBytes = 16384
 const requestTimeout = 10000
 const Outcome = Schema.Literals(["completed", "failed", "interrupted", "unknown"])
 const SourceEvent = Schema.Union([
-  Schema.Struct({ type: Schema.Literals(["start", "working"]) }),
-  Schema.Struct({ type: Schema.Literals(["stop", "settled"]), outcome: Outcome })
+  Schema.Struct({ type: Schema.Literals(["start", "working"]), attribution: Schema.optional(Attribution) }),
+  Schema.Struct({
+    type: Schema.Literals(["stop", "settled"]),
+    outcome: Outcome,
+    attribution: Schema.optional(Attribution)
+  })
 ])
 const Request = Schema.Union([
   Schema.Struct({ op: Schema.Literal("register"), instance: RegisteredInstance }),
   Schema.Struct({
     op: Schema.Literal("hook"),
-    id: Schema.String,
+    id: InstanceId,
     event: SourceEvent,
+    registration: Schema.optional(Schema.String),
     origin: Schema.optional(VerifiedProcessIdentity)
   }),
-  Schema.Struct({ op: Schema.Literal("attach"), id: Schema.String, target: Schema.String }),
-  Schema.Struct({ op: Schema.Literals(["detach", "status", "capture"]), id: Schema.String })
+  Schema.Struct({
+    op: Schema.Literal("attach"),
+    id: InstanceId,
+    target: InstanceId,
+    registration: Schema.optional(Schema.String)
+  }),
+  Schema.Struct({
+    op: Schema.Literals(["detach", "status", "capture"]),
+    id: InstanceId,
+    registration: Schema.optional(Schema.String)
+  })
 ])
 export type Request = typeof Request.Type
 async function body(request: IncomingMessage): Promise<unknown> {
@@ -34,6 +48,7 @@ async function body(request: IncomingMessage): Promise<unknown> {
   return JSON.parse(Buffer.concat(chunks).toString("utf8"))
 }
 async function dispatch(service: Service, request: Request): Promise<unknown> {
+  validateRegistration(service, request)
   switch (request.op) {
     case "register":
       await service.register(request.instance)
@@ -53,11 +68,21 @@ async function dispatch(service: Service, request: Request): Promise<unknown> {
       return service.capture(request.id)
   }
 }
-export function serve(port: number, service = new Service()) {
+function validateRegistration(service: Service, request: Request) {
+  if (
+    "registration" in request &&
+    request.registration !== undefined &&
+    service.controller.status(request.id).registration !== request.registration
+  )
+    throw new Error("Stale controller registration")
+}
+export function serve(port: number, service: Service) {
   const server = createServer((request, response) => {
     void (async () => {
       response.setHeader("Content-Type", "application/json")
       if (request.method !== "POST" || request.url !== "/nanny") throw new Error("Unknown operation")
+      if (request.headers["content-type"] !== "application/json" || request.headers.origin !== undefined)
+        throw new Error("Use a native JSON client")
       const parsed = Schema.decodeUnknownSync(Request)(await body(request))
       const result = await dispatch(service, parsed)
       response.end(JSON.stringify({ result }))

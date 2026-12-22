@@ -1,11 +1,8 @@
-import { Schema } from "effect"
-import { spawn } from "node:child_process"
-import { createInterface } from "node:readline"
+import { Effect, Schema } from "effect"
 import type { ControllerPort } from "./controller.js"
 import type { RegisteredInstance } from "./model.js"
-import { verifyIdentity } from "./identity.js"
 import { bracketedPaste, emptyComposer } from "./receiver.js"
-import { rexCall } from "./transport.js"
+import type { RexApi } from "./rex.js"
 const Record = Schema.Struct({
   id: Schema.optional(Schema.String),
   state: Schema.String,
@@ -25,28 +22,30 @@ export function rootRecord(instance: RegisteredInstance, record: StatusRecord): 
     (record.effective_app ?? record.app) === (instance.kind === "claude" ? "claude-code" : instance.kind)
   )
 }
-export async function statusRecords(instance: RegisteredInstance) {
-  const raw = await rexCall(instance.address, ["block", "call", "program_status", "{}"])
+export async function statusRecords(instance: RegisteredInstance, rex: RexApi) {
+  const raw = await Effect.runPromise(rex.request(instance.address, { type: "status" }))
   return Schema.decodeUnknownSync(Schema.fromJsonString(Status))(raw).records.filter((row) => rootRecord(instance, row))
 }
-export const runtimePort: ControllerPort = {
-  verify: verifyIdentity,
-  ready: async (instance) => {
-    if (instance.kind === "pi") throw new Error("Pi is not a receiver")
-    const records = await statusRecords(instance)
-    if (records.length !== 1 || !["done", "idle"].includes(records[0]?.state ?? ""))
-      throw new Error("Receiver is busy or has no qualified root status")
-    const screen = await rexCall(instance.address, ["capture", "--trim", "--unwrap"])
-    if (!emptyComposer(screen, instance.kind)) throw new Error("Receiver has a draft or unsupported composer")
-  },
-  paste: async (instance, text) => {
-    const data = bracketedPaste(text)
-    const raw = await rexCall(instance.address, ["block", "call", "write", JSON.stringify({ data })])
-    const receipt = Schema.decodeUnknownSync(Schema.fromJsonString(Receipt))(raw)
-    if (receipt.bytes_written !== Buffer.byteLength(data)) throw new Error("Incomplete paste")
-  },
-  enter: async (instance) => {
-    await rexCall(instance.address, ["send-key", "enter"])
+export function receiverPort(rex: RexApi, verify: ControllerPort["verify"]): ControllerPort {
+  return {
+    verify,
+    ready: async (instance) => {
+      if (instance.kind === "pi") throw new Error("Pi is not a receiver")
+      const records = await statusRecords(instance, rex)
+      if (records.length !== 1 || !["done", "idle"].includes(records[0]?.state ?? ""))
+        throw new Error("Receiver is busy or has no qualified root status")
+      const screen = await Effect.runPromise(rex.request(instance.address, { type: "capture" }))
+      if (!emptyComposer(screen, instance.kind)) throw new Error("Receiver has a draft or unsupported composer")
+    },
+    paste: async (instance, text) => {
+      const data = bracketedPaste(text)
+      const raw = await Effect.runPromise(rex.request(instance.address, { type: "paste", data }))
+      const receipt = Schema.decodeUnknownSync(Schema.fromJsonString(Receipt))(raw)
+      if (receipt.bytes_written !== Buffer.byteLength(data)) throw new Error("Incomplete paste")
+    },
+    enter: async (instance) => {
+      await Effect.runPromise(rex.request(instance.address, { type: "enter" }))
+    }
   }
 }
 const Event = Schema.Struct({
@@ -75,25 +74,24 @@ function normalizePayload(name: string, payload: unknown, instance: RegisteredIn
   if (changed.id !== "" || !rootRecord(instance, changed.record)) return
   return changed.record.state === "working" ? { type: "invalidate" } : { type: "status", record: changed.record }
 }
-export function subscribe(instance: RegisteredInstance, receive: (event: TerminalEvent) => void, failed: () => void) {
-  const child = spawn(
-    "rex",
-    ["--server", instance.address.server, "events", "-s", instance.address.sessionId, "--json"],
-    { stdio: ["ignore", "pipe", "ignore"] }
+export function subscribe(
+  instance: RegisteredInstance,
+  receive: (event: TerminalEvent) => void,
+  failed: () => void,
+  rex: RexApi
+) {
+  return Effect.runPromise(
+    rex.watch(
+      instance.address,
+      (raw) => {
+        try {
+          const event = normalizeEvent(raw, instance)
+          if (event !== undefined) receive(event)
+        } catch {
+          /* Other Rex event envelopes do not belong to this adapter. */
+        }
+      },
+      failed
+    )
   )
-  const lines = createInterface({ input: child.stdout })
-  lines.on("line", (line) => {
-    try {
-      const event = normalizeEvent(JSON.parse(line), instance)
-      if (event !== undefined) receive(event)
-    } catch {
-      /* Unrelated Rex event envelopes are outside this adapter. */
-    }
-  })
-  child.on("error", failed)
-  child.on("exit", failed)
-  return () => {
-    lines.close()
-    child.kill()
-  }
 }

@@ -31,3 +31,10 @@ await test("notification paste preserves Unicode and keeps Enter outside the pas
 await test("embedded paste terminator is rejected before transport", () => {
   assert.throws(() => bracketedPaste("prefix\u001b[201~suffix"), /terminator/)
 })
+await test("qualified Claude manual footers accept either agents hint variant", () => {
+  for (const footer of ["⏸ manual mode on · ? for shortcuts", "⏸ manual mode on · ? for shortcuts · ← for agents"]) {
+    assert.ok(emptyComposer(`❯\n────\n${footer}`, "claude"))
+    assert.ok(!emptyComposer(`❯ human draft\n────\n${footer}`, "claude"))
+    assert.ok(!emptyComposer(`❯\n────\n${footer}\nConfirm?`, "claude"))
+  }
+})

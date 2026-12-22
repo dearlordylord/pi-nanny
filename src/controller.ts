@@ -1,4 +1,12 @@
-import type { AgentKind, Binding, DeliveryResult, Outcome, RegisteredInstance, SourceState } from "./model.js"
+import type {
+  AgentKind,
+  Attribution,
+  Binding,
+  DeliveryResult,
+  Outcome,
+  RegisteredInstance,
+  SourceState
+} from "./model.js"
 import { paneKey } from "./model.js"
 
 export interface ControllerPort {
@@ -7,19 +15,26 @@ export interface ControllerPort {
   readonly paste: (instance: RegisteredInstance, text: string) => Promise<void>
   readonly enter: (instance: RegisteredInstance) => Promise<void>
 }
-export type SourceEvent =
+export type SourceEvent = (
   | { readonly type: "start" | "working" }
   | { readonly type: "stop"; readonly outcome: Outcome }
   | { readonly type: "settled"; readonly outcome: Outcome }
+) & { readonly attribution?: Attribution | undefined }
 export class Controller {
   private readonly sources = new Map<string, SourceState>()
   private readonly occupants = new Set<string>()
-  constructor(private readonly port: ControllerPort) {}
+  private serial = 0
+  constructor(
+    private readonly port: ControllerPort,
+    private readonly epoch = "fixture"
+  ) {}
   register(instance: RegisteredInstance): void {
     for (const [id, state] of this.sources) {
       if (paneKey(state.instance.address) === paneKey(instance.address) || id === instance.id) this.remove(id)
     }
     this.sources.set(instance.id, {
+      attribution: undefined,
+      registration: `${this.epoch}:${++this.serial}`,
       instance,
       activity: 0,
       generation: 0,
@@ -69,6 +84,7 @@ export class Controller {
   }
   event(id: string, event: SourceEvent): void {
     const state = this.source(id)
+    if (event.attribution !== undefined) state.attribution = event.attribution
     if (event.type === "start" || event.type === "working") {
       state.activity += 1
       state.candidate = undefined
@@ -99,13 +115,20 @@ export class Controller {
     }
     this.occupants.add(key)
     try {
-      await this.handoff(id, state, binding, activity, candidate.outcome)
+      await this.handoff(id, state, binding, activity, candidate.outcome, this.source(binding.target.id).activity)
     } finally {
       this.occupants.delete(key)
     }
   }
-  private async handoff(id: string, state: SourceState, binding: Binding, activity: number, outcome: Outcome) {
-    const current = () => this.current(id, state, binding, activity)
+  private async handoff(
+    id: string,
+    state: SourceState,
+    binding: Binding,
+    activity: number,
+    outcome: Outcome,
+    receiverActivity: number
+  ) {
+    const current = () => this.current(id, state, binding, activity, receiverActivity)
     const attempt: { generation: number; result: DeliveryResult } = {
       generation: binding.generation,
       result: { _tag: "Attached" }
@@ -128,12 +151,19 @@ export class Controller {
       if (current()) state.result = attempt.result
     }
   }
-  private current(id: string, state: SourceState, binding: Binding, activity: number): boolean {
+  private current(
+    id: string,
+    state: SourceState,
+    binding: Binding,
+    activity: number,
+    receiverActivity: number
+  ): boolean {
     return (
       this.sources.get(id) === state &&
       state.binding === binding &&
       state.activity === activity &&
-      this.sources.get(binding.target.id)?.instance === binding.target
+      this.sources.get(binding.target.id)?.instance === binding.target &&
+      this.sources.get(binding.target.id)?.activity === receiverActivity
     )
   }
   private async prepare(source: RegisteredInstance, target: RegisteredInstance): Promise<void> {

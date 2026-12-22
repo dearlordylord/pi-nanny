@@ -1,17 +1,11 @@
 # Contributor instructions
 
-Purpose: keep research claims and later implementation within the requested scope.
-Audience: contributors and coding agents.
-Status: active repository guidance.
-Authority: maintained workflow guidance; user instructions take precedence.
-Expected use: read requirements, research, and CHECKS.md before changes.
-Lifecycle: review when the user accepts a design or changes runtime support.
+The accepted product is one general nanny package with one explicit Mac controller. Sources are Pi, local/direct Codex TUI, and Claude; receivers are Codex and Claude through explicit Rex addresses. Shared Codex daemon hooks cannot prove client association and remain unsupported.
 
-- The user has authorized the small extension implementation and its first connection to the existing existing project pair. Follow docs/implementation-sketch.md; do not silently add durable retry, service management or orchestration.
-- Keep one nanny per pi session. Use existing Rex delivery. Do not introduce agent launching, task orchestration, or an independent message broker without a new requirement.
-- Distinguish accepted requirements, proposed semantics, source claims, observed runtime behavior, and unverified assumptions.
-- Never infer the target pane from inherited REX_BLOCK in a shared agent process. Pass explicit session and block IDs.
-- Do not message the user's running agents while probing. Use offline fixtures or explicitly authorized disposable surfaces.
-- For TypeScript, use strict types, Effect at I/O boundaries, typed errors, injected clocks, scoped resources, and no unchecked type assertions. No production casts to conceal a boundary mismatch.
-- Organize by capability. Do not add generic managers, repositories, package layers, or concurrency machinery until a concrete need appears.
-- Follow CHECKS.md. Do not copy Huly-specific SDK, release, native-build, or registry checks into this product.
+- Keep controller state in memory. Restart drops registrations, bindings and pending work. Do not add durable queues, replay, service management, agent launching or permissions hierarchies.
+- Register independently verified native PID/start/executable/TTY or full Docker container + inner PID/start/executable/fd0 TTY and separately verified Rex outer owner. Inherited REX_BLOCK and transcript IDs are candidates, never identity proof.
+- Docker enrollment uses an output-only fresh OSC challenge on the verified inner terminal and exact selected pane. Never type identity challenges into composers. Always clear only the attestation child.
+- Hook clients acknowledge candidate storage before returning. Stop is not settlement. Pi agent_settled is authoritative; Codex/Claude require fresh owner/app-filtered root terminal status. Every input/start/working invalidates previous candidates regardless of logical ID equality. Error and interruption remain distinct from successful completion.
+- Keep one optional target per source and one writer per target pane. Guard activity, registration and binding generations across asynchronous work and before paste/Enter. Ambiguous input is Unknown and never retried.
+- Keep SDK imports in the Pi adapter and probes. Use Effect services/layers at I/O boundaries, strict schema-derived boundary types, typed errors and scoped resources. Ordinary tests use Rex and Identity test layers; the test runner rejects attempts to execute rex, ps, docker or lsof.
+- Read CHECKS.md and the current implementation sketch. Real TUI qualification is explicit, isolated and opt-in. Do not message existing user agents or mutate shared installed dependencies.

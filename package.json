@@ -18,7 +18,7 @@
     "probe:lifecycle": "tsx research/probes/pi-lifecycle.ts",
     "check": "pnpm typecheck && pnpm lint && pnpm complexity && pnpm circular && pnpm duplicates && pnpm test",
     "probe:cost": "tsx research/probes/startup-cost.ts",
-    "test": "node --import tsx --test test/*.test.ts",
+    "test": "node scripts/test-offline.mjs",
     "build": "tsc -p tsconfig.build.json"
   },
   "devDependencies": {

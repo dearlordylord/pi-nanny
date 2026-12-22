@@ -2,7 +2,7 @@ export type Kind = "codex" | "claude"
 function knownFooter(line: string, kind: Kind): boolean {
   return kind === "codex"
     ? line.includes(" · ") || line.startsWith("← for agents")
-    : /^[⏵?]/u.test(line) || line === "⏸ manual mode on · ? for shortcuts · ← for agents"
+    : /^[⏵?]/u.test(line) || /^⏸ manual mode on · \? for shortcuts(?: · ← for agents)?$/u.test(line)
 }
 const compactFooterLineCount = 2
 function compactCodexFooter(lines: readonly string[]): boolean {

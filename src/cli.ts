@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 import { runtimeHook } from "./enrollment.js"
 import { readFile } from "node:fs/promises"
-import { Schema } from "effect"
+import { Layer, ManagedRuntime, Schema } from "effect"
+import { IdentityLive } from "./identity.js"
+import { RexLive } from "./rex.js"
+import { makeService } from "./service.js"
 import { client, serve } from "./http.js"
 import type { Request } from "./http.js"
 import { RegisteredInstance } from "./model.js"
@@ -39,12 +42,29 @@ async function main(args: readonly string[]): Promise<void> {
     return
   }
   if (args[0] !== "serve") {
-    process.stdout.write(await client(await request(args)))
+    const response = await client(await request(args))
+    printResponse(args[0], response)
     return
   }
   const port = Number(args[1] ?? "7391")
   if (!Number.isInteger(port) || port < 1 || port > maximumPort) throw new Error("Invalid port")
-  serve(port)
+  await startServer(port)
+}
+function printResponse(operation: string | undefined, response: string): void {
+  const result =
+    operation === "capture"
+      ? Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ result: Schema.String })))(response).result
+      : response
+  process.stdout.write(result)
+}
+async function startServer(port: number) {
+  const runtime = ManagedRuntime.make(Layer.provideMerge(IdentityLive, RexLive))
+  const service = await runtime.runPromise(makeService)
+  const server = serve(port, service)
+  server.on("close", () => {
+    void runtime.dispose()
+  })
+  for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => server.close())
 }
 void main(process.argv.slice(argumentOffset)).catch((error: unknown) => {
   process.stderr.write(`${String(error)}\n`)

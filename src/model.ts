@@ -1,19 +1,21 @@
 import { Schema } from "effect"
 
+export const InstanceId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9:_.-]{0,127}$/u))
+const Pid = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))
 export const RexAddress = Schema.Struct({ server: Schema.String, sessionId: Schema.String, blockId: Schema.String })
 export type RexAddress = typeof RexAddress.Type
 const NativeIdentity = Schema.Struct({
   _tag: Schema.Literal("Native"),
-  pid: Schema.Number,
+  pid: Pid,
   start: Schema.String,
   executable: Schema.String,
   tty: Schema.String
 })
 const DockerIdentity = Schema.Struct({
   _tag: Schema.Literal("Docker"),
-  containerId: Schema.String,
-  ownerPid: Schema.optional(Schema.Number),
-  pid: Schema.Number,
+  containerId: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u)),
+  ownerPid: Schema.optional(Pid),
+  pid: Pid,
   start: Schema.String,
   executable: Schema.String,
   tty: Schema.String
@@ -23,12 +25,20 @@ export type VerifiedProcessIdentity = typeof VerifiedProcessIdentity.Type
 export const AgentKind = Schema.Literals(["pi", "codex", "claude"])
 export type AgentKind = typeof AgentKind.Type
 export const RegisteredInstance = Schema.Struct({
-  id: Schema.String,
+  id: InstanceId,
   kind: AgentKind,
   address: RexAddress,
+  enrollmentEpoch: Schema.optional(Schema.String),
+  enrollmentRevision: Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))),
   identity: VerifiedProcessIdentity
 })
 export type RegisteredInstance = typeof RegisteredInstance.Type
+export const Attribution = Schema.Struct({
+  sessionId: Schema.String,
+  transcriptPath: Schema.String,
+  runId: Schema.optional(Schema.String)
+})
+export type Attribution = typeof Attribution.Type
 export type Outcome = "completed" | "failed" | "interrupted" | "unknown"
 export type DeliveryResult =
   | { readonly _tag: "Detached" | "Attached" }
@@ -43,6 +53,8 @@ export interface Binding {
   readonly generation: number
 }
 export interface SourceState {
+  attribution: Attribution | undefined
+  readonly registration: string
   readonly instance: RegisteredInstance
   activity: number
   generation: number
