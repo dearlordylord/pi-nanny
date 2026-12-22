@@ -158,3 +158,19 @@ effectTest(
     assert.equal((yield* Ref.get(writes)).length, 2)
   })
 )
+
+for (const id of ["constructor", "toString", "__proto__"]) {
+  effectTest(
+    `controller handles prototype-shaped ID ${id}`,
+    Effect.gen(function* () {
+      const { controller } = yield* setup()
+      assert.equal(Result.isFailure(yield* Effect.result(controller.status(id))), true)
+      yield* controller.register(instance(id))
+      assert.equal((yield* controller.status(id)).instance.id, id)
+      yield* controller.attach(id, "target")
+      assert.equal((yield* controller.status(id)).binding?.target.id, "target")
+      yield* controller.remove(id)
+      assert.equal(Result.isFailure(yield* Effect.result(controller.status(id))), true)
+    })
+  )
+}

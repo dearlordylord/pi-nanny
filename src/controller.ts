@@ -67,25 +67,25 @@ export const makeController = (port: ControllerPort, epoch = "fixture") =>
     const ref = yield* Ref.make<Model>({ sources: {}, occupants: [], serial: 0 })
     const status = (id: string) =>
       Effect.flatMap(Ref.get(ref), (model) => {
-        const state = model.sources[id]
+        const state = lookup(model.sources, id)
         return state === undefined
           ? Effect.fail(new ControllerError({ message: "Unknown registration" }))
           : Effect.succeed(state)
       })
     const update = (id: string, f: (state: SourceState) => SourceState) =>
       Ref.update(ref, (model) => {
-        const state = model.sources[id]
+        const state = lookup(model.sources, id)
         return state === undefined ? model : { ...model, sources: { ...model.sources, [id]: f(state) } }
       })
     const deliver = (id: string) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
           const claim = yield* Ref.modify(ref, (model): readonly [Claim | undefined, Model] => {
-            const state = model.sources[id],
+            const state = lookup(model.sources, id),
               binding = state?.binding,
               candidate = state?.candidate
             if (state === undefined || binding === undefined || candidate === undefined) return [undefined, model]
-            const receiver = model.sources[binding.target.id],
+            const receiver = lookup(model.sources, binding.target.id),
               key = paneKey(binding.target.address)
             if (receiver === undefined) return [undefined, model]
             const next = { ...state, candidate: undefined }
@@ -113,10 +113,10 @@ export const makeController = (port: ControllerPort, epoch = "fixture") =>
             ]
           })
           if (claim === undefined) return
-          const { state, binding, candidate, receiver, key } = claim
+          const { binding, candidate, key, receiver, state } = claim
           const current = Effect.map(Ref.get(ref), (m) => {
-            const s = m.sources[id],
-              r = m.sources[binding.target.id]
+            const s = lookup(m.sources, id),
+              r = lookup(m.sources, binding.target.id)
             return (
               s !== undefined &&
               r !== undefined &&
@@ -213,7 +213,7 @@ export const makeController = (port: ControllerPort, epoch = "fixture") =>
           const cycle = (cursor: string | undefined, seen: readonly string[]): boolean =>
             cursor === undefined
               ? false
-              : seen.includes(cursor) || cycle(model.sources[cursor]?.binding?.target.id, [...seen, cursor])
+              : seen.includes(cursor) || cycle(lookup(model.sources, cursor)?.binding?.target.id, [...seen, cursor])
           if (cycle(target, [source]))
             return yield* Effect.fail(new ControllerError({ message: "Self-binding or subscription cycle" }))
           yield* update(source, (s) => {
@@ -248,4 +248,8 @@ export const makeController = (port: ControllerPort, epoch = "fixture") =>
   })
 function notification(source: string, outcome: Outcome): string {
   return `[nanny ${source}] Source stopped (${outcome}); task success is not implied. Read: nanny capture ${source}`
+}
+
+function lookup<A>(rows: Readonly<Record<string, A>>, key: string): A | undefined {
+  return Object.hasOwn(rows, key) ? rows[key] : undefined
 }

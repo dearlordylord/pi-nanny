@@ -27,16 +27,16 @@ export const makeService = Effect.gen(function* () {
   const entries = yield* Ref.make<Readonly<Record<string, Listener>>>({})
   const locks = yield* Ref.make<readonly string[]>([])
   const serial = yield* Ref.make(0)
-  const get = (id: string) => Ref.get(entries).pipe(Effect.map((rows) => rows[id]))
+  const get = (id: string) => Ref.get(entries).pipe(Effect.map((rows) => lookup(rows, id)))
   const update = (entry: Listener, f: (row: Listener) => Listener) =>
     Ref.update(entries, (rows) => {
-      const row = rows[entry.instance.id]
+      const row = lookup(rows, entry.instance.id)
       return row?.token === entry.token ? { ...rows, [entry.instance.id]: f(row) } : rows
     })
   const remove = (id: string) =>
     Effect.gen(function* () {
       const previous = yield* Ref.modify(entries, (rows) => [
-        rows[id],
+        lookup(rows, id),
         Object.fromEntries(Object.entries(rows).filter(([key]) => key !== id))
       ])
       if (previous) yield* Effect.sync(previous.close)
@@ -205,4 +205,8 @@ function olderEnrollment(candidate: RegisteredInstance, existing: RegisteredInst
     sameOrigin(candidate.identity, existing.identity) &&
     candidate.enrollmentRevision < existing.enrollmentRevision
   )
+}
+
+function lookup<A>(rows: Readonly<Record<string, A>>, key: string): A | undefined {
+  return Object.hasOwn(rows, key) ? rows[key] : undefined
 }

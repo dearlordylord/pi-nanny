@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { effectTest } from "./effect-test.js"
-import { Cause, Deferred, Effect } from "effect"
+import { Cause, Deferred, Effect, Result } from "effect"
 import { makeService } from "../src/service.js"
 import type { RegisteredInstance } from "../src/model.js"
 import { rexFixture } from "./rex-fixture.js"
@@ -262,4 +262,19 @@ function assertFailure(effect: Effect.Effect<unknown, unknown>, pattern: RegExp)
     assert.equal(result._tag, "Failure")
     if (result._tag === "Failure") assert.match(Cause.pretty(result.cause), pattern)
   })
+}
+
+for (const id of ["constructor", "toString", "__proto__"]) {
+  effectTest(
+    `service handles prototype-shaped ID ${id}`,
+    Effect.gen(function* () {
+      const { service } = yield* setup()
+      assert.equal(Result.isFailure(yield* Effect.result(service.event(id, { type: "start" }))), true)
+      yield* service.register({ ...instance, id, address: { ...instance.address, blockId: `block:${id}` } })
+      yield* service.event(id, { type: "start" })
+      assert.equal((yield* service.controller.status(id)).instance.id, id)
+      yield* service.remove(id)
+      assert.equal(Result.isFailure(yield* Effect.result(service.event(id, { type: "start" }))), true)
+    })
+  )
 }
