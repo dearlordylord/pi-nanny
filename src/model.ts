@@ -28,6 +28,8 @@ export const RegisteredInstance = Schema.Struct({
   id: InstanceId,
   kind: AgentKind,
   address: RexAddress,
+  logicalSessionId: Schema.optional(Schema.String),
+  transcriptPath: Schema.optional(Schema.String),
   enrollmentEpoch: Schema.optional(Schema.String),
   enrollmentRevision: Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))),
   identity: VerifiedProcessIdentity

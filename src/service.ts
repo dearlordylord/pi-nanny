@@ -91,8 +91,7 @@ export class Service {
   async event(id: string, event: SourceEvent, origin?: VerifiedProcessIdentity): Promise<void> {
     const entry = this.listeners.get(id)
     if (entry === undefined) throw new Error("Unknown registration")
-    if (origin !== undefined && !sameOrigin(origin, entry.instance.identity))
-      throw new Error("Stale runtime hook origin")
+    validateHook(entry.instance, event, origin)
     this.controller.event(id, event)
     if (event.type === "start" || event.type === "working") {
       entry.active = true
@@ -137,7 +136,12 @@ export class Service {
     await this.io.verify(instance)
     const records = await this.io.statuses(instance)
     if (!records.some((row) => row.state === record.state && row.updated_at === record.updated_at)) return
-    if (!this.current(entry, before.activity, before.generation) || entry.storingCandidates !== 0) return
+    if (
+      !this.current(entry, before.activity, before.generation) ||
+      entry.storingCandidates !== 0 ||
+      record.updated_at <= entry.floor
+    )
+      return
     entry.active = false
     entry.floor = record.updated_at
     this.controller.event(instance.id, { type: "stop", outcome })
@@ -200,3 +204,13 @@ export const makeService = Effect.gen(function* () {
     capture: (instance) => Effect.runPromise(rex.request(instance.address, { type: "capture" }))
   })
 })
+
+function validateHook(instance: RegisteredInstance, event: SourceEvent, origin: VerifiedProcessIdentity | undefined) {
+  if (origin !== undefined && !sameOrigin(origin, instance.identity)) throw new Error("Stale runtime hook origin")
+  if (
+    event.attribution !== undefined &&
+    instance.logicalSessionId !== undefined &&
+    event.attribution.sessionId !== instance.logicalSessionId
+  )
+    throw new Error("Stale logical session hook")
+}

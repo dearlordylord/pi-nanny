@@ -41,7 +41,11 @@ void test("old watcher exit cannot remove a replacement registration", async () 
 })
 void test("runtime origin and same-id live-pane collision reject", async () => {
   const { service } = await setup()
-  await service.register(instance)
+  await service.register({ ...instance, logicalSessionId: "current-session" })
+  await assert.rejects(
+    service.event("source", { type: "start", attribution: { sessionId: "old-session", transcriptPath: "/old" } }),
+    /logical session/
+  )
   await assert.rejects(service.event("source", { type: "start" }, { ...instance.identity, start: "old" }), /Stale/)
   await assert.rejects(
     service.register({ ...instance, address: { ...instance.address, blockId: "block:other" } }),

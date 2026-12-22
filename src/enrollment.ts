@@ -49,7 +49,10 @@ export async function runtimeHook(configPath: string, raw: unknown): Promise<voi
   }
   const identity = await runtimeIdentity(await ancestor(config.kind), config.containerId)
   if (hook.hook_event_name === "SessionStart") {
-    await client({ op: "register", instance: { ...config, identity } })
+    await client({
+      op: "register",
+      instance: { ...config, identity, logicalSessionId: hook.session_id, transcriptPath: hook.transcript_path }
+    })
     return
   }
   if (hook.hook_event_name === "UserPromptSubmit") {
