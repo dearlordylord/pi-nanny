@@ -1,6 +1,6 @@
 # Nanny
 
-Notify one registered Codex or Claude receiver when a registered Pi, Codex or Claude source finishes waiting. Delivery uses explicit Rex terminal input, with an empty-composer check, one bracketed paste and a separate Enter. A handoff does not prove agent receipt or task success.
+Notify one registered Codex or Claude receiver when a registered Pi, Codex or Claude source stops and waits for input. Delivery uses explicit Rex terminal input, with an empty-composer check, one bracketed paste and a separate Enter. A handoff does not prove agent receipt or task success.
 
 Run one controller on the Mac. Registrations, bindings and pending notifications live only in memory. Restart requires registration and attachment again. Busy receivers and drafts fail visibly; there is no queue or replay.
 
@@ -13,18 +13,20 @@ pnpm build
 node dist/cli.js serve 7391
 ```
 
+Expose this package's `nanny` executable on each participating agent's `PATH`. Notifications use `nanny capture ID`, so receivers need the CLI and their configured `NANNY_URL` too.
+
 The server binds `127.0.0.1`. Clients use `NANNY_URL`, defaulting to `http://127.0.0.1:7391`. A Docker client may explicitly use `http://host.docker.internal:7391`. The controller remains an explicitly started process.
 
 ## Automatic source registration
 
-Create a config for each runtime with explicit Rex IDs. The same config ID must not be used for another live pane.
+Create a config for each runtime with explicit Rex IDs. For `server`, copy the Mac server's `home.endpoint` from `rex hosts --json`; replace the socket path below. The same config ID must not be used for another live pane.
 
 ```json
 {
   "id": "my-source",
   "kind": "codex",
   "address": {
-    "server": "local",
+    "server": "unix:///absolute/path/to/rex/server.sock",
     "sessionId": "session:FULL-ID",
     "blockId": "block:FULL-ID"
   }
