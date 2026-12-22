@@ -47,6 +47,7 @@ export interface SourceState {
   generation: number
   binding: Binding | undefined
   candidate: Candidate | undefined
+  lastAttempt: { readonly generation: number; result: DeliveryResult } | undefined
   result: DeliveryResult
 }
 export function paneKey(address: RexAddress): string {

@@ -1,7 +1,6 @@
-import type { AgentKind, Binding, Outcome, RegisteredInstance, SourceState } from "./model.js"
+import type { AgentKind, Binding, DeliveryResult, Outcome, RegisteredInstance, SourceState } from "./model.js"
 import { paneKey } from "./model.js"
 
-/** Ports separate independently verified identity and receiver readiness from policy. */
 export interface ControllerPort {
   readonly verify: (instance: RegisteredInstance) => Promise<void>
   readonly ready: (instance: RegisteredInstance) => Promise<void>
@@ -26,6 +25,7 @@ export class Controller {
       generation: 0,
       binding: undefined,
       candidate: undefined,
+      lastAttempt: undefined,
       result: { _tag: "Detached" }
     })
   }
@@ -106,6 +106,11 @@ export class Controller {
   }
   private async handoff(id: string, state: SourceState, binding: Binding, activity: number, outcome: Outcome) {
     const current = () => this.current(id, state, binding, activity)
+    const attempt: { generation: number; result: DeliveryResult } = {
+      generation: binding.generation,
+      result: { _tag: "Attached" }
+    }
+    state.lastAttempt = attempt
     let writing = false
     try {
       await this.prepare(state.instance, binding.target)
@@ -116,9 +121,11 @@ export class Controller {
       await this.port.verify(binding.target)
       if (!current()) throw new Error("Source or binding changed before Enter")
       await this.port.enter(binding.target)
-      if (current()) state.result = { _tag: "HandedOff", outcome }
+      attempt.result = { _tag: "HandedOff", outcome }
+      if (current()) state.result = attempt.result
     } catch (error) {
-      if (current()) state.result = { _tag: writing ? "Unknown" : "Failed", message: String(error) }
+      attempt.result = { _tag: writing ? "Unknown" : "Failed", message: String(error) }
+      if (current()) state.result = attempt.result
     }
   }
   private current(id: string, state: SourceState, binding: Binding, activity: number): boolean {
