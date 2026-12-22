@@ -86,7 +86,7 @@ export const attest = Effect.fn("attest")(function* (instance: RegisteredInstanc
   yield* verifyIdentity(instance, rex)
   if (instance.identity._tag === "Native") return
   const nonce = randomBytes(nonceBytes).toString("base64")
-  try {
+  yield* Effect.gen(function* () {
     yield* emit(
       instance,
       `\u001b]7501;state=idle:id=nanny-attest:app=nanny:msg=${Buffer.from(nonce).toString("base64")}\u001b\\`
@@ -96,9 +96,7 @@ export const attest = Effect.fn("attest")(function* (instance: RegisteredInstanc
     if (!status.records.some((record) => record.id === "nanny-attest" && record.msg === nonce))
       return yield* Effect.fail(new Error("Pane attestation failed"))
     yield* verifyIdentity(instance, rex)
-  } finally {
-    yield* emit(instance, "\u001b]7501;state=clear:id=nanny-attest\u001b\\")
-  }
+  }).pipe(Effect.ensuring(emit(instance, "\u001b]7501;state=clear:id=nanny-attest\u001b\\").pipe(Effect.orDie)))
 })
 const qualifyAgent = Effect.fn("qualifyAgent")(function* (kind: string, executable: string, args: string) {
   if (!qualifiedAgent(kind, executable, args))
