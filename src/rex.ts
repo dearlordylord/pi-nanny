@@ -1,4 +1,4 @@
-import { Context, Data, Effect, Layer } from "effect"
+import { Context, Data, Effect, Layer, Option, Schema } from "effect"
 import { spawn } from "node:child_process"
 import { createInterface } from "node:readline"
 import type { RexAddress } from "./model.js"
@@ -44,10 +44,9 @@ export const RexLive = Layer.effect(
     )
     return {
       request: (address, operation) =>
-        Effect.tryPromise({
-          try: (signal) => command("rex", args(address, operation), signal),
-          catch: (cause) => new RexError({ operation: operation.type, cause })
-        }),
+        command("rex", args(address, operation)).pipe(
+          Effect.mapError((cause) => new RexError({ operation: operation.type, cause }))
+        ),
       watch: (address, receive, lost) =>
         Effect.try({
           try: () => startWatch(address, receive, lost, watchers),
@@ -79,11 +78,8 @@ function startWatch(
     close()
   }
   lines.on("line", (line) => {
-    try {
-      receive(JSON.parse(line))
-    } catch {
-      /* Ignore unrelated non-JSON diagnostics. */
-    }
+    const value = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))(line)
+    if (Option.isSome(value)) receive(value.value)
   })
   child.on("error", failed)
   child.on("exit", failed)
