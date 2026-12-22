@@ -1,8 +1,12 @@
 {
-  "name": "pi-nanny",
+  "name": "robonanny",
   "version": "0.0.0",
   "private": true,
-  "description": "One-nanny stop notifications for pi through Rex",
+  "description": "Agent-to-agent stop notifications for Pi, Codex and Claude through Rex",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dearlordylord/robonanny.git"
+  },
   "type": "module",
   "packageManager": "pnpm@10.29.3",
   "engines": {

@@ -1,4 +1,4 @@
-# Nanny
+# RoboNanny
 
 Notify one registered Codex or Claude receiver when a registered Pi, Codex or Claude source stops and waits for input. Delivery uses explicit Rex terminal input, with an empty-composer check, one bracketed paste and a separate Enter. A handoff does not prove agent receipt or task success.
 
