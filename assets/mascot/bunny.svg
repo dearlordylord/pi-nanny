@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1254 1254" role="img" aria-labelledby="title desc">
+  <title id="title">RoboNanny bunny</title>
+  <desc id="desc">A blue plush rabbit with one floppy ear, a spiked black collar and a red ball gag.</desc>
+  <g stroke="#070707" stroke-width="22" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Rear ear and its unoutlined fabric insert. -->
+    <path fill="#59a1db" d="M394 498 C364 429 353 348 369 271 C390 174 454 92 531 53 C603 17 661 23 691 59 C736 116 690 192 644 247 C580 318 542 362 524 441 Z"/>
+    <path fill="#fb98ac" stroke="none" d="M431 472 C407 401 409 342 431 276 C456 210 499 157 547 132 C588 110 623 110 637 130 C653 155 627 195 601 228 C529 307 494 362 483 446 Z"/>
+
+    <!-- Body and hands share one silhouette; the feet cover the lower joins. -->
+    <path fill="#59a1db" d="M409 843 C350 864 280 915 263 971 C252 1009 271 1038 303 1049 L329 1143 C389 1164 467 1177 576 1178 C673 1176 752 1162 827 1143 L844 1049 C875 1037 890 1007 878 966 C859 915 800 870 747 845 Z"/>
+    <path fill="#070707" stroke="none" d="M411 993 C426 960 442 921 449 907 C453 901 456 906 454 913 L430 995 Z M730 993 L711 924 C708 913 714 915 719 924 L748 990 Z"/>
+
+    <!-- Collar and four large, readable spikes. -->
+    <path fill="#070707" d="M403 787 C449 812 501 825 578 825 C652 825 710 811 752 787 L786 845 C742 875 677 888 577 888 C480 888 416 874 368 845 Z"/>
+    <g fill="#fbe9cb" stroke-width="15">
+      <path d="M403 793 L351 842 Q348 852 364 852 L437 841 Q445 836 442 827 Z"/>
+      <path d="M754 792 L806 842 Q811 850 797 852 L720 842 Q715 835 717 825 Z"/>
+      <path d="M481 835 L539 848 Q548 851 543 861 L491 923 Q480 933 477 918 L472 844 Q472 834 481 835 Z"/>
+      <path d="M675 835 L617 848 Q608 849 614 860 L664 922 Q675 933 679 920 L685 844 Q686 833 675 835 Z"/>
+    </g>
+
+    <!-- One continuous head / floppy-ear contour avoids an artificial seam. -->
+    <path fill="#59a1db" d="M400 501 C456 453 537 427 612 437 C645 352 712 290 785 279 C854 264 912 306 961 364 C1006 417 1043 482 1042 536 C1042 592 1013 622 984 627 C931 638 891 592 863 537 C845 499 834 470 826 451 C797 457 767 472 742 491 C797 529 825 587 827 647 C828 732 764 798 685 825 C619 851 535 847 472 826 C398 801 341 745 327 679 C313 613 347 548 400 501 Z"/>
+    <path fill="#fb98ac" stroke="none" d="M667 444 C697 399 743 368 792 359 L814 438 C789 446 764 460 740 476 Z"/>
+    <path fill="none" stroke-width="10" d="M798 358 C810 375 821 413 833 450"/>
+    <path fill="none" stroke-width="15" stroke-linecap="butt" d="M662 452 C691 462 719 476 742 491"/>
+
+    <!-- Face: two eyes, one muzzle, one nose and a single strap. -->
+    <g stroke="none">
+      <ellipse fill="#fbe9cb" cx="580" cy="702" rx="136" ry="107"/>
+      <g fill="#070707">
+        <circle cx="489" cy="585" r="22"/>
+        <circle cx="681" cy="585" r="22"/>
+        <path d="M555 618 C565 610 598 610 609 618 C624 633 606 649 591 653 L591 680 L575 680 L575 653 C558 648 545 632 555 618 Z"/>
+      </g>
+    </g>
+    <path fill="none" stroke-width="28" stroke-linecap="butt" d="M339 708 Q575 754 809 708"/>
+    <circle fill="#fc2827" stroke-width="11" cx="580" cy="729" r="53"/>
+
+    <!-- Front paws, with simple rotated oval pads. -->
+    <g fill="#59a1db">
+      <path d="M411 992 C352 987 298 1032 289 1092 C280 1150 311 1201 363 1224 C412 1247 482 1234 512 1203 C547 1165 539 1107 517 1065 C497 1023 451 994 411 992 Z"/>
+      <path d="M743 991 C693 993 646 1029 626 1078 C602 1133 611 1187 651 1215 C694 1247 757 1237 798 1216 C845 1189 868 1135 858 1088 C850 1028 799 988 743 991 Z"/>
+    </g>
+    <g fill="#fbe9cb" stroke="none">
+      <ellipse cx="411" cy="1135" rx="76" ry="96" transform="rotate(-28 411 1135)"/>
+      <ellipse cx="738" cy="1135" rx="76" ry="96" transform="rotate(28 738 1135)"/>
+    </g>
+  </g>
+</svg>

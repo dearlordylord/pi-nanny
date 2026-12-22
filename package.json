@@ -2,7 +2,18 @@
   "name": "robonanny",
   "version": "0.0.0",
   "private": true,
-  "description": "Agent-to-agent stop notifications for Pi, Codex and Claude through Rex",
+  "description": "Send a prompt to Codex CLI or Claude Code when Pi, Codex CLI, or Claude Code stops in a Rex terminal on macOS.",
+  "keywords": [
+    "coding-agents",
+    "agent-to-agent",
+    "pi-coding-agent",
+    "codex-cli",
+    "claude-code",
+    "rex",
+    "terminal",
+    "macos",
+    "notifications"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/dearlordylord/robonanny.git"
