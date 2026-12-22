@@ -1,5 +1,5 @@
 import { registerNanny } from "../../src/extension.js"
-import { Controller } from "../../src/controller.js"
+import { makeController } from "../../src/controller.js"
 import type { RegisteredInstance } from "../../src/model.js"
 import { InMemoryCredentialStore, createAssistantMessageEventStream } from "@earendil-works/pi-ai"
 import type { AssistantMessage, StopReason } from "@earendil-works/pi-ai"
@@ -59,150 +59,159 @@ function qualifyLifecycle(result: { events: string[]; idle: boolean; requests: n
     events.at(lastElementIndex) !== "session:agent_settled" ||
     !idle
   )
-    throw new Error(`Unexpected lifecycle for ${scenario}: ${JSON.stringify({ events, requests, settled })}`)
-  return { ...result, settled }
+    return Effect.fail(
+      new Error(`Unexpected lifecycle for ${scenario}: ${JSON.stringify({ events, requests, settled })}`)
+    )
+  return Effect.succeed({ ...result, settled })
 }
 
-async function observe(scenario: Scenario, root: string) {
-  const events: string[] = []
-  const notifications: string[] = []
-  const controller = new Controller({
-    verify: async () => {},
-    ready: async () => {},
-    enter: async () => {},
-    paste: async (_target, data) => {
-      notifications.push(data)
+function observe(scenario: Scenario, root: string) {
+  return Effect.gen(function* () {
+    const events: string[] = []
+    const notifications: string[] = []
+    const controller = yield* makeController({
+      verify: () => Effect.void,
+      ready: () => Effect.void,
+      enter: () => Effect.void,
+      paste: (_target, data) =>
+        Effect.sync(() => {
+          notifications.push(data)
+        })
+    })
+    const instance = (id: string, kind: RegisteredInstance["kind"]): RegisteredInstance => ({
+      id,
+      kind,
+      address: { server: "local", sessionId: "session:test", blockId: `block:${id}` },
+      identity: { _tag: "Native", pid: 1, start: "fixture", executable: kind, tty: "fixture" }
+    })
+    yield* controller.register(instance("source", "pi"))
+    yield* controller.register(instance("target", "codex"))
+    const product: ExtensionFactory = (pi) =>
+      registerNanny(pi, () =>
+        Effect.succeed({
+          attach: (target) => controller.attach("source", target),
+          detach: () => controller.detach("source"),
+          event: (type) =>
+            Effect.gen(function* () {
+              yield* controller.event("source", type === "start" ? { type } : { type, outcome: "unknown" })
+              while ((yield* controller.status("source")).result._tag === "Attached" && type === "settled")
+                yield* Effect.yieldNow
+            }),
+          status: () => controller.status("source").pipe(Effect.map(JSON.stringify))
+        })
+      )
+    let requests = 0
+    let followUpQueued = false
+    const extension: ExtensionFactory = (pi) => {
+      pi.on("agent_end", () => {
+        events.push("extension:agent_end")
+        if (scenario === "queued-follow-up" && !followUpQueued) {
+          followUpQueued = true
+          pi.sendUserMessage("offline follow-up", { deliverAs: "followUp" })
+        }
+      })
+      pi.on("agent_settled", () => {
+        events.push("extension:agent_settled")
+      })
     }
-  })
-  const instance = (id: string, kind: RegisteredInstance["kind"]): RegisteredInstance => ({
-    id,
-    kind,
-    address: { server: "local", sessionId: "session:test", blockId: `block:${id}` },
-    identity: { _tag: "Native", pid: 1, start: "fixture", executable: kind, tty: "fixture" }
-  })
-  controller.register(instance("source", "pi"))
-  controller.register(instance("target", "codex"))
-  const product: ExtensionFactory = (pi) =>
-    registerNanny(pi, async () => ({
-      attach: async (target) => {
-        controller.attach("source", target)
-      },
-      detach: async () => {
-        controller.detach("source")
-      },
-      event: async (type) => {
-        controller.event("source", type === "start" ? { type } : { type, outcome: "unknown" })
-        while (controller.status("source").result._tag === "Attached" && type === "settled")
-          await new Promise<void>((resolve) => setImmediate(resolve))
-      },
-      status: async () => JSON.stringify(controller.status("source"))
-    }))
-  let requests = 0
-  let followUpQueued = false
-  const extension: ExtensionFactory = (pi) => {
-    pi.on("agent_end", () => {
-      events.push("extension:agent_end")
-      if (scenario === "queued-follow-up" && !followUpQueued) {
-        followUpQueued = true
-        pi.sendUserMessage("offline follow-up", { deliverAs: "followUp" })
+    const settingsManager = SettingsManager.inMemory({
+      compaction: { enabled: false },
+      retry: { baseDelayMs: 1, enabled: true, maxRetries: 1 }
+    })
+    const resourceLoader = new DefaultResourceLoader({
+      agentDir: root,
+      cwd: root,
+      extensionFactories: [extension, product],
+      noContextFiles: true,
+      noPromptTemplates: true,
+      noSkills: true,
+      noThemes: true,
+      settingsManager
+    })
+    yield* Effect.tryPromise(() => resourceLoader.reload())
+    const modelRuntime = yield* Effect.tryPromise(() =>
+      ModelRuntime.create({
+        allowModelNetwork: false,
+        credentials: new InMemoryCredentialStore(),
+        modelsPath: null,
+        modelsStorePath: join(root, "models-store.json"),
+        refreshOnCreate: false
+      })
+    )
+    modelRuntime.registerProvider(providerId, {
+      api: "openai-completions",
+      apiKey: "offline-fixture",
+      baseUrl: "http://127.0.0.1:1",
+      models: [
+        {
+          contextWindow,
+          cost: { cacheRead: 0, cacheWrite: 0, input: 0, output: 0 },
+          id: modelId,
+          input: ["text"],
+          maxTokens,
+          name: modelId,
+          reasoning: false
+        }
+      ],
+      streamSimple: () => {
+        requests += 1
+        const stopReason =
+          scenario === "retry" && requests === 1 ? "error" : scenario === "aborted-result" ? "aborted" : "stop"
+        const message = response(stopReason)
+        const stream = createAssistantMessageEventStream()
+        stream.push({ partial: message, type: "start" })
+        if (stopReason === "error" || stopReason === "aborted")
+          stream.push({ error: message, reason: stopReason, type: "error" })
+        else stream.push({ message, reason: "stop", type: "done" })
+        stream.end(message)
+        return stream
       }
     })
-    pi.on("agent_settled", () => {
-      events.push("extension:agent_settled")
-    })
-  }
-  const settingsManager = SettingsManager.inMemory({
-    compaction: { enabled: false },
-    retry: { baseDelayMs: 1, enabled: true, maxRetries: 1 }
+    const model = modelRuntime.getModel(providerId, modelId)
+    if (model === undefined) return yield* Effect.fail(new Error("Fixture provider did not register"))
+    const { session } = yield* Effect.tryPromise(() =>
+      createAgentSession({
+        agentDir: root,
+        cwd: root,
+        model,
+        modelRuntime,
+        noTools: "all",
+        resourceLoader,
+        sessionManager: SessionManager.inMemory(root),
+        settingsManager,
+        thinkingLevel: "off"
+      })
+    )
+    return yield* Effect.gen(function* () {
+      yield* Effect.tryPromise(() => session.bindExtensions({}))
+      session.subscribe((event) => {
+        if (["agent_start", "agent_end", "agent_settled", "auto_retry_start", "auto_retry_end"].includes(event.type))
+          events.push(`session:${event.type}`)
+      })
+      yield* Effect.tryPromise(() => session.prompt("/nanny attach target"))
+      yield* Effect.tryPromise(() => session.prompt("offline lifecycle probe"))
+      if (notifications.length !== 1)
+        return yield* Effect.fail(new Error(`Product extension sent ${notifications.length} notifications`))
+      yield* Effect.tryPromise(() => session.prompt("/nanny detach"))
+      return yield* qualifyLifecycle({ events, idle: session.isIdle, requests, scenario })
+    }).pipe(Effect.ensuring(Effect.sync(() => session.dispose())))
   })
-  const resourceLoader = new DefaultResourceLoader({
-    agentDir: root,
-    cwd: root,
-    extensionFactories: [extension, product],
-    noContextFiles: true,
-    noPromptTemplates: true,
-    noSkills: true,
-    noThemes: true,
-    settingsManager
-  })
-  await resourceLoader.reload()
-  const modelRuntime = await ModelRuntime.create({
-    allowModelNetwork: false,
-    credentials: new InMemoryCredentialStore(),
-    modelsPath: null,
-    modelsStorePath: join(root, "models-store.json"),
-    refreshOnCreate: false
-  })
-  modelRuntime.registerProvider(providerId, {
-    api: "openai-completions",
-    apiKey: "offline-fixture",
-    baseUrl: "http://127.0.0.1:1",
-    models: [
-      {
-        contextWindow,
-        cost: { cacheRead: 0, cacheWrite: 0, input: 0, output: 0 },
-        id: modelId,
-        input: ["text"],
-        maxTokens,
-        name: modelId,
-        reasoning: false
-      }
-    ],
-    streamSimple: () => {
-      requests += 1
-      const stopReason =
-        scenario === "retry" && requests === 1 ? "error" : scenario === "aborted-result" ? "aborted" : "stop"
-      const message = response(stopReason)
-      const stream = createAssistantMessageEventStream()
-      stream.push({ partial: message, type: "start" })
-      if (stopReason === "error" || stopReason === "aborted")
-        stream.push({ error: message, reason: stopReason, type: "error" })
-      else stream.push({ message, reason: "stop", type: "done" })
-      stream.end(message)
-      return stream
-    }
-  })
-  const model = modelRuntime.getModel(providerId, modelId)
-  if (model === undefined) throw new Error("Fixture provider did not register")
-  const { session } = await createAgentSession({
-    agentDir: root,
-    cwd: root,
-    model,
-    modelRuntime,
-    noTools: "all",
-    resourceLoader,
-    sessionManager: SessionManager.inMemory(root),
-    settingsManager,
-    thinkingLevel: "off"
-  })
-  try {
-    await session.bindExtensions({})
-    session.subscribe((event) => {
-      if (["agent_start", "agent_end", "agent_settled", "auto_retry_start", "auto_retry_end"].includes(event.type))
-        events.push(`session:${event.type}`)
-    })
-    await session.prompt("/nanny attach target")
-    await session.prompt("offline lifecycle probe")
-    if (notifications.length !== 1) throw new Error(`Product extension sent ${notifications.length} notifications`)
-    await session.prompt("/nanny detach")
-    return qualifyLifecycle({ events, idle: session.isIdle, requests, scenario })
-  } finally {
-    session.dispose()
-  }
 }
 
-const program = Effect.promise(async () => {
-  const root = await mkdtemp(join(tmpdir(), "pi-nanny-lifecycle-"))
-  try {
+const program = Effect.scoped(
+  Effect.gen(function* () {
+    const root = yield* Effect.acquireRelease(
+      Effect.tryPromise(() => mkdtemp(join(tmpdir(), "pi-nanny-lifecycle-"))),
+      (path) => Effect.tryPromise(() => rm(path, { force: true, recursive: true })).pipe(Effect.orDie)
+    )
     const results = []
     for (const scenario of ["normal", "queued-follow-up", "retry", "aborted-result"] satisfies Scenario[])
-      results.push(await observe(scenario, root))
+      results.push(yield* observe(scenario, root))
     const evidence = { fixtureProvider: true, liveModelRequests: 0, piVersion: "0.85.1", results }
-    await writeFile("research/evidence/pi-lifecycle.json", `${JSON.stringify(evidence, null, jsonIndent)}\n`)
-    return evidence
-  } finally {
-    await rm(root, { force: true, recursive: true })
-  }
-}).pipe(Effect.flatMap((result) => Console.log(JSON.stringify(result))))
-
-await Effect.runPromise(program)
+    yield* Effect.tryPromise(() =>
+      writeFile("research/evidence/pi-lifecycle.json", `${JSON.stringify(evidence, null, jsonIndent)}\n`)
+    )
+    yield* Console.log(JSON.stringify(evidence))
+  })
+)
+Effect.runFork(program)
