@@ -55,15 +55,15 @@ export interface Binding {
   readonly generation: number
 }
 export interface SourceState {
-  attribution: Attribution | undefined
+  readonly attribution: Attribution | undefined
   readonly registration: string
   readonly instance: RegisteredInstance
-  activity: number
-  generation: number
-  binding: Binding | undefined
-  candidate: Candidate | undefined
-  lastAttempt: { readonly generation: number; result: DeliveryResult } | undefined
-  result: DeliveryResult
+  readonly activity: number
+  readonly generation: number
+  readonly binding: Binding | undefined
+  readonly candidate: Candidate | undefined
+  readonly lastAttempt: { readonly generation: number; readonly result: DeliveryResult } | undefined
+  readonly result: DeliveryResult
 }
 export function paneKey(address: RexAddress): string {
   return address.blockId
