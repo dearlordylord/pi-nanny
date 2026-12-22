@@ -201,7 +201,7 @@ effectTest(
     const fixture = rexFixture({
       verify: (candidate) =>
         Effect.gen(function* () {
-          if (candidate.id === instance.id && ++sourceChecks === 2) {
+          if (candidate.id === instance.id && ++sourceChecks === 1) {
             Deferred.doneUnsafe(entered, Effect.void)
             yield* Deferred.await(release)
           }
@@ -237,8 +237,8 @@ effectTest(
         }
       }
       watcher.receive(event)
-      watcher.receive(event)
       yield* Deferred.await(entered)
+      watcher.receive(event)
       yield* Deferred.await(delivered)
       yield* Effect.sleep("5 millis")
       const result = (yield* service.controller.status("source")).result

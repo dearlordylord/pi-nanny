@@ -17,6 +17,7 @@ interface Listener {
   readonly storing: number
   readonly floor: string
 }
+const lastRecord = -1
 const fail = (message: string) => Effect.fail(new ServiceError({ message }))
 export const makeService = Effect.gen(function* () {
   const rex = yield* Rex
@@ -101,18 +102,25 @@ export const makeService = Effect.gen(function* () {
             yield* remove(instance.id)
             for (const [id, row] of Object.entries(yield* Ref.get(entries)))
               if (paneKey(row.instance.address) === key) yield* remove(id)
-            yield* controller.register(instance)
-            const token = yield* Ref.updateAndGet(serial, (n) => n + 1)
-            const entry: Listener = { instance, token, close: () => {}, active: false, storing: 0, floor: "" }
-            yield* Ref.update(entries, (rows) => ({ ...rows, [instance.id]: entry }))
-            const unsubscribe = yield* subscribe(
-              instance,
-              (event) => launch(terminal(entry, event).pipe(Effect.catchCause(() => removeCurrent(entry)))),
-              () => launch(removeCurrent(entry)),
-              rex
+            yield* Effect.uninterruptibleMask((restoreSubscription) =>
+              Effect.gen(function* () {
+                yield* controller.register(instance)
+                const token = yield* Ref.updateAndGet(serial, (n) => n + 1)
+                const entry: Listener = { instance, token, close: () => {}, active: false, storing: 0, floor: "" }
+                yield* Ref.update(entries, (rows) => ({ ...rows, [instance.id]: entry }))
+                const unsubscribe = yield* restoreSubscription(
+                  subscribe(
+                    instance,
+                    (event) => launch(terminal(entry, event).pipe(Effect.catchCause(() => removeCurrent(entry)))),
+                    () => launch(removeCurrent(entry)),
+                    rex
+                  )
+                ).pipe(Effect.onExit((exit) => (exit._tag === "Failure" ? removeCurrent(entry) : Effect.void)))
+                if ((yield* get(instance.id))?.token === token)
+                  yield* update(entry, (r) => ({ ...r, close: unsubscribe }))
+                else yield* Effect.sync(unsubscribe)
+              })
             )
-            if ((yield* get(instance.id))?.token === token) yield* update(entry, (r) => ({ ...r, close: unsubscribe }))
-            else yield* Effect.sync(unsubscribe)
           })
         ).pipe(
           Effect.ensuring(Ref.update(locks, (all) => all.filter((value) => value !== key && value !== candidate.id)))
@@ -150,7 +158,7 @@ export const makeService = Effect.gen(function* () {
                 const floor = records
                   .map((r) => r.updated_at)
                   .sort()
-                  .at(-1)
+                  .at(lastRecord)
                 if (floor !== undefined) yield* update(entry, (r) => ({ ...r, floor }))
               }
             })
