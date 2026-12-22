@@ -1,7 +1,7 @@
 import { createServer } from "node:http"
 import type { IncomingMessage } from "node:http"
 import { Schema } from "effect"
-import { RegisteredInstance } from "./model.js"
+import { RegisteredInstance, VerifiedProcessIdentity } from "./model.js"
 import { Service } from "./service.js"
 const maxBodyBytes = 16384
 const requestTimeout = 10000
@@ -12,7 +12,12 @@ const SourceEvent = Schema.Union([
 ])
 const Request = Schema.Union([
   Schema.Struct({ op: Schema.Literal("register"), instance: RegisteredInstance }),
-  Schema.Struct({ op: Schema.Literal("hook"), id: Schema.String, event: SourceEvent }),
+  Schema.Struct({
+    op: Schema.Literal("hook"),
+    id: Schema.String,
+    event: SourceEvent,
+    origin: Schema.optional(VerifiedProcessIdentity)
+  }),
   Schema.Struct({ op: Schema.Literal("attach"), id: Schema.String, target: Schema.String }),
   Schema.Struct({ op: Schema.Literals(["detach", "status", "capture"]), id: Schema.String })
 ])
@@ -34,7 +39,7 @@ async function dispatch(service: Service, request: Request): Promise<unknown> {
       await service.register(request.instance)
       return { stored: true }
     case "hook":
-      service.event(request.id, request.event)
+      await service.event(request.id, request.event, request.origin)
       return { stored: true }
     case "attach":
       service.controller.attach(request.id, request.target)
@@ -69,7 +74,8 @@ export function serve(port: number, service = new Service()) {
 }
 export async function client(request: Request, endpoint = process.env.NANNY_URL ?? "http://127.0.0.1:7391") {
   const url = new URL(endpoint)
-  if (url.hostname !== "127.0.0.1" || url.protocol !== "http:") throw new Error("Use a loopback HTTP controller URL")
+  if (!["127.0.0.1", "localhost", "host.docker.internal"].includes(url.hostname) || url.protocol !== "http:")
+    throw new Error("Use a loopback HTTP controller URL")
   const response = await fetch(new URL("/nanny", url), {
     method: "POST",
     body: JSON.stringify(request),

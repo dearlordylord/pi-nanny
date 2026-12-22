@@ -1,4 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent"
+import { enrollPi } from "./enrollment.js"
 import { client } from "./http.js"
 export interface PiController {
   readonly attach: (target: string) => Promise<void>
@@ -8,19 +9,28 @@ export interface PiController {
 }
 export function registerNanny(pi: ExtensionAPI, connect: () => Promise<PiController>) {
   let owner: PiController | undefined
+  let lifecycle = 0
+  const clear = async () => {
+    lifecycle += 1
+    const previous = owner
+    owner = undefined
+    await previous?.detach()
+  }
   pi.on("session_start", async (_event, ctx) => {
+    await clear()
+    const version = lifecycle
     try {
-      owner = await connect()
+      const connected = await connect()
+      if (version !== lifecycle) return
+      owner = connected
       ctx.ui.setStatus("pi-nanny", "nanny: Connected")
     } catch (error) {
+      if (version !== lifecycle) return
       owner = undefined
       ctx.ui.notify(String(error), "error")
     }
   })
-  pi.on("session_shutdown", async () => {
-    await owner?.detach()
-    owner = undefined
-  })
+  pi.on("session_shutdown", clear)
   pi.on("agent_start", async () => {
     await owner?.event("start")
   })
@@ -45,7 +55,8 @@ export function registerNanny(pi: ExtensionAPI, connect: () => Promise<PiControl
 }
 export default function extension(pi: ExtensionAPI) {
   registerNanny(pi, async () => {
-    const id = process.env.NANNY_INSTANCE
+    const id =
+      process.env.NANNY_CONFIG === undefined ? process.env.NANNY_INSTANCE : await enrollPi(process.env.NANNY_CONFIG)
     if (id === undefined) throw new Error("Set NANNY_INSTANCE to the registered Pi instance ID")
     await client({ op: "status", id })
     return {

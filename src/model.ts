@@ -12,6 +12,7 @@ const NativeIdentity = Schema.Struct({
 const DockerIdentity = Schema.Struct({
   _tag: Schema.Literal("Docker"),
   containerId: Schema.String,
+  ownerPid: Schema.optional(Schema.Number),
   pid: Schema.Number,
   start: Schema.String,
   executable: Schema.String,

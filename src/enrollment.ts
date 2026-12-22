@@ -1,18 +1,24 @@
-import { readFile } from "node:fs/promises"
+import { readFile, readlink } from "node:fs/promises"
 import { Schema } from "effect"
 import { client } from "./http.js"
 import { AgentKind, RexAddress } from "./model.js"
 import type { VerifiedProcessIdentity } from "./model.js"
+import { nativeSnapshot } from "./identity.js"
 import { command } from "./transport.js"
-const Config = Schema.Struct({ id: Schema.String, kind: AgentKind, address: RexAddress })
+const Config = Schema.Struct({
+  id: Schema.String,
+  kind: AgentKind,
+  address: RexAddress,
+  containerId: Schema.optional(Schema.String)
+})
 const Hook = Schema.Struct({
   hook_event_name: Schema.String,
   session_id: Schema.String,
   transcript_path: Schema.String
 })
 export async function nativeIdentity(pid: number): Promise<VerifiedProcessIdentity> {
-  const field = async (name: string) => (await command("ps", ["-p", String(pid), "-o", `${name}=`])).trim()
-  return { _tag: "Native", pid, start: await field("lstart"), executable: await field("comm"), tty: await field("tty") }
+  const current = await nativeSnapshot(pid)
+  return { _tag: "Native", pid, start: current.start, executable: current.executable, tty: current.tty }
 }
 async function ancestor(kind: string): Promise<number> {
   let pid = process.ppid
@@ -33,22 +39,48 @@ async function ancestor(kind: string): Promise<number> {
 export async function runtimeHook(configPath: string, raw: unknown): Promise<void> {
   const config = Schema.decodeUnknownSync(Schema.fromJsonString(Config))(await readFile(configPath, "utf8"))
   const hook = Schema.decodeUnknownSync(Hook)(raw)
-  const identity = await nativeIdentity(await ancestor(config.kind))
+  const identity = await runtimeIdentity(await ancestor(config.kind), config.containerId)
   if (hook.hook_event_name === "SessionStart") {
     await client({ op: "register", instance: { ...config, identity } })
     return
   }
   if (hook.hook_event_name === "UserPromptSubmit") {
-    await client({ op: "hook", id: config.id, event: { type: "start" } })
+    await client({ op: "hook", id: config.id, origin: identity, event: { type: "start" } })
     return
   }
   if (hook.hook_event_name === "Stop" || hook.hook_event_name === "StopFailure") {
     await client({
       op: "hook",
       id: config.id,
+      origin: identity,
       event: { type: "stop", outcome: hook.hook_event_name === "StopFailure" ? "failed" : "completed" }
     })
     return
   }
   throw new Error("Unsupported runtime hook")
+}
+const startTickIndex = 19
+async function runtimeIdentity(pid: number, containerId: string | undefined): Promise<VerifiedProcessIdentity> {
+  if (containerId === undefined) return nativeIdentity(pid)
+  const stat = await readFile(`/proc/${pid}/stat`, "utf8")
+  const start = stat
+    .slice(stat.lastIndexOf(")") + 1)
+    .trim()
+    .split(/\s+/)[startTickIndex]
+  if (start === undefined) throw new Error("Malformed process stat")
+  return {
+    _tag: "Docker",
+    containerId,
+    pid,
+    start,
+    executable: await readlink(`/proc/${pid}/exe`),
+    tty: await readlink(`/proc/${pid}/fd/0`)
+  }
+}
+export async function enrollPi(path: string): Promise<string> {
+  const config = Schema.decodeUnknownSync(Schema.fromJsonString(Config))(await readFile(path, "utf8"))
+  if (config.kind !== "pi") throw new Error("Pi config must select kind pi")
+  const identity = await runtimeIdentity(process.pid, config.containerId)
+  await client({ op: "register", instance: { id: config.id, kind: "pi", address: config.address, identity } })
+  return config.id
 }

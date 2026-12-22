@@ -14,8 +14,8 @@ const Status = Schema.Struct({
   records: Schema.Array(Schema.Struct({ id: Schema.optional(Schema.String), msg: Schema.optional(Schema.String) }))
 })
 const Processes = Schema.Struct({
-  foreground: Schema.NullOr(Schema.Struct({ pid: Schema.Number })),
-  child: Schema.NullOr(Schema.Struct({ pid: Schema.Number }))
+  foreground: Schema.NullOr(Schema.Struct({ pid: Schema.Number, name: Schema.String })),
+  child: Schema.NullOr(Schema.Struct({ pid: Schema.Number, name: Schema.String }))
 })
 const inspectScript = `import os,sys,json
 p=sys.argv[1]
@@ -31,20 +31,30 @@ async function dockerRuntime(identity: VerifiedProcessIdentity) {
     await command("docker", ["exec", identity.containerId, "python3", "-c", inspectScript, String(identity.pid)])
   )
 }
-async function nativeRuntime(identity: VerifiedProcessIdentity) {
-  const start = (await command("ps", ["-p", String(identity.pid), "-o", "lstart="])).trim()
-  const tty = (await command("ps", ["-p", String(identity.pid), "-o", "tty="])).trim()
-  const executable = (await command("ps", ["-p", String(identity.pid), "-o", "comm="])).trim()
-  const args = (await command("ps", ["-p", String(identity.pid), "-o", "args="])).trim()
+export async function nativeSnapshot(pid: number) {
+  const start = (await command("ps", ["-p", String(pid), "-o", "lstart="])).trim()
+  const tty = (await command("ps", ["-p", String(pid), "-o", "tty="])).trim()
+  const output = await command("lsof", ["-a", "-p", String(pid), "-d", "txt", "-Fn"])
+  const executable = output
+    .split("\n")
+    .find((line) => line.startsWith("n"))
+    ?.slice(1)
+  if (executable === undefined) throw new Error("Native executable unavailable")
+  const args = (await command("ps", ["-p", String(pid), "-o", "args="])).trim()
   return { start, tty, executable, args }
 }
 export async function verifyIdentity(instance: RegisteredInstance): Promise<void> {
   const { identity } = instance
-  const current = identity._tag === "Docker" ? await dockerRuntime(identity) : await nativeRuntime(identity)
+  const current = identity._tag === "Docker" ? await dockerRuntime(identity) : await nativeSnapshot(identity.pid)
   qualifyAgent(instance.kind, current.executable, current.args)
   if (current.start !== identity.start || current.executable !== identity.executable || current.tty !== identity.tty)
     throw new Error("Runtime identity changed")
   if (identity._tag === "Native") await verifyNativePane(instance)
+  else {
+    const current = await withPaneOwner(instance)
+    if (current.identity._tag !== "Docker" || current.identity.ownerPid !== identity.ownerPid)
+      throw new Error("Outer Docker pane owner changed")
+  }
 }
 async function verifyNativePane(instance: RegisteredInstance) {
   const raw = await rexCall(instance.address, ["block", "call", "process", "{}"])
@@ -95,6 +105,21 @@ function qualifyAgent(kind: string, executable: string, args: string): void {
       ? /(?:^|\/)codex$/u.test(executable)
       : kind === "claude"
         ? /(?:^|\/)claude$|\/claude\/versions\/|\/\.local\/share\/claude\/versions\//u.test(executable)
-        : /pi-coding-agent\/dist\/(?:bundle\/)?cli\.js/u.test(args)
+        : qualifiedPi(executable, args)
   if (!qualified) throw new Error("Process is not a qualified agent executable")
+}
+
+export async function withPaneOwner(instance: RegisteredInstance): Promise<RegisteredInstance> {
+  if (instance.identity._tag !== "Docker") return instance
+  const raw = await rexCall(instance.address, ["block", "call", "process", "{}"])
+  const process = Schema.decodeUnknownSync(Schema.fromJsonString(Processes))(raw)
+  const owner = [process.foreground, process.child].find((row) => row?.name === "docker-tools")
+  if (owner === undefined || owner === null) throw new Error("Docker pane has no qualified outer owner")
+  return { ...instance, identity: { ...instance.identity, ownerPid: owner.pid } }
+}
+
+function qualifiedPi(executable: string, args: string): boolean {
+  return (
+    /(?:^|\/)node$/u.test(executable) && (args === "pi" || /pi-coding-agent\/dist\/(?:bundle\/)?cli\.js/u.test(args))
+  )
 }

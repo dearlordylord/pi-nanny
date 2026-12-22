@@ -21,7 +21,8 @@ export function rootRecord(instance: RegisteredInstance, record: StatusRecord): 
   return (
     (record.id === undefined || record.id === "") &&
     record.app !== "nanny" &&
-    (instance.identity._tag === "Docker" || record.owner.pid === instance.identity.pid)
+    record.owner.pid === (instance.identity._tag === "Docker" ? instance.identity.ownerPid : instance.identity.pid) &&
+    (record.effective_app ?? record.app) === (instance.kind === "claude" ? "claude-code" : instance.kind)
   )
 }
 export async function statusRecords(instance: RegisteredInstance) {
