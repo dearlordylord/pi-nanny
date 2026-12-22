@@ -83,7 +83,6 @@
       }
     ],
     "hulymcp/no-clock-read": "error",
-    "hulymcp/no-double-type-assertion": "error",
     "hulymcp/no-test-mocks": "error",
     "hulymcp/no-type-assertion": "error",
     "hulymcp/require-canonical-effect-schema-import": "error",

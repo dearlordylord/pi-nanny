@@ -5,6 +5,11 @@ import { join, resolve } from "node:path"
 import { spawnSync } from "node:child_process"
 const directory = mkdtempSync(join(tmpdir(), "robonanny-restrictions-"))
 const cases = [
+  ["export const Bad = class {}", "Business classes"],
+  ["const { runPromise: execute } = Effect", "Restricted Effect API destructuring"],
+  ["import { runPromise as execute } from 'effect/Effect'", "Restricted Effect API imports"],
+  ["const { decodeUnknownSync: decode } = Schema", "Restricted Effect API destructuring"],
+  ["export const bad = Effect[key]", "Dynamic Effect namespace"],
   ["export async function bad() {}", "async functions"],
   ["export function bad() { throw new Error() }", "typed Effect failures"],
   ["export type Bad = Promise<void>", "Authored Promise"],

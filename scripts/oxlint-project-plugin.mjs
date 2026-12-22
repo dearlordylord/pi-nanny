@@ -101,35 +101,6 @@ const noClockRead = {
   })
 }
 
-const noDoubleTypeAssertion = {
-  create: (context) => ({
-    TSAsExpression: (node) => {
-      if (node.expression.type === "TSAsExpression") {
-        reportRestricted(
-          context,
-          node,
-          "Double type assertions require an explicit Oxlint suppression with justification."
-        )
-      }
-    }
-  })
-}
-
-const noSchemaPrimitive = {
-  create: (context) => ({
-    MemberExpression: (node) => {
-      if (memberName(node) === "NonNegativeInt") {
-        reportRestricted(context, node, "Use NonNegativeInteger from src/domain/schemas/shared.ts.")
-      }
-    },
-    Property: (node) => {
-      if (node.parent?.type === "ObjectPattern" && memberName({ ...node, property: node.key }) === "NonNegativeInt") {
-        reportRestricted(context, node, "Do not destructure NonNegativeInt; use the shared NonNegativeInteger schema.")
-      }
-    }
-  })
-}
-
 const forbiddenViMembers = new Set([
   "clearAllMocks",
   "doMock",
@@ -244,7 +215,38 @@ const effectOnly = {
         if (node.name === "Promise" || node.name === "PromiseLike")
           reject(node, "Authored Promise APIs are prohibited.")
       },
+      ImportSpecifier: (node) => {
+        const name = node.imported.name ?? node.imported.value
+        if (
+          [
+            "runPromise",
+            "runPromiseExit",
+            "decodeUnknownSync",
+            "decodeSync",
+            "encodeSync",
+            "encodeUnknownSync"
+          ].includes(name)
+        )
+          reject(node, "Restricted Effect API imports are prohibited.")
+      },
+      Property: (node) => {
+        if (node.parent?.type !== "ObjectPattern") return
+        const name = node.key.name ?? node.key.value
+        if (
+          [
+            "runPromise",
+            "runPromiseExit",
+            "decodeUnknownSync",
+            "decodeSync",
+            "encodeSync",
+            "encodeUnknownSync"
+          ].includes(name)
+        )
+          reject(node, "Restricted Effect API destructuring is prohibited.")
+      },
       MemberExpression: (node) => {
+        if (node.computed && node.property.type !== "Literal" && ["Effect", "Schema"].includes(node.object.name))
+          reject(node, "Dynamic Effect namespace access is prohibited.")
         const name = memberName(node)
         if (["runPromise", "runPromiseExit"].includes(name)) {
           if (context.filename.endsWith("/src/pi-sdk.ts") && name === "runPromise") return
@@ -259,6 +261,8 @@ const effectOnly = {
       },
       TSTypeAssertion: (node) => reject(node, "Type assertions are prohibited."),
       TSNonNullExpression: (node) => reject(node, "Non-null assertions are prohibited."),
+      ClassExpression: (node) =>
+        reject(node, "Business classes are prohibited; use Effect services and explicit state."),
       ClassDeclaration: (node) => {
         const base = node.superClass
         const text = base === null ? "" : context.sourceCode.getText(base)
@@ -274,8 +278,6 @@ export default {
   rules: {
     "effect-only": effectOnly,
     "no-clock-read": noClockRead,
-    "no-double-type-assertion": noDoubleTypeAssertion,
-    "no-schema-primitive": noSchemaPrimitive,
     "no-test-mocks": noTestMocks,
     "no-type-assertion": noTypeAssertion,
     "property-test-placement": propertyTestPlacement,
