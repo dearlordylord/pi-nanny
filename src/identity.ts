@@ -95,6 +95,6 @@ function qualifyAgent(kind: string, executable: string, args: string): void {
       ? /(?:^|\/)codex$/u.test(executable)
       : kind === "claude"
         ? /(?:^|\/)claude$|\/claude\/versions\/|\/\.local\/share\/claude\/versions\//u.test(executable)
-        : /pi-coding-agent\/dist\/cli\.js/u.test(args)
+        : /pi-coding-agent\/dist\/(?:bundle\/)?cli\.js/u.test(args)
   if (!qualified) throw new Error("Process is not a qualified agent executable")
 }

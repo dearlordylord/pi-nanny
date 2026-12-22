@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { runtimeHook } from "./enrollment.js"
 import { readFile } from "node:fs/promises"
 import { Schema } from "effect"
 import { client, serve } from "./http.js"
@@ -33,6 +34,10 @@ async function request(args: readonly string[]): Promise<Request> {
   }
 }
 async function main(args: readonly string[]): Promise<void> {
+  if (args[0] === "runtime-hook" && args[1] !== undefined) {
+    await runtimeHook(args[1], JSON.parse(await readFile("/dev/stdin", "utf8")))
+    return
+  }
   if (args[0] !== "serve") {
     process.stdout.write(await client(await request(args)))
     return
