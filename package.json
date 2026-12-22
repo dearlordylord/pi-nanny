@@ -25,7 +25,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit && effect-tsgo diagnostics --project tsconfig.json --strict --severity error,warning",
-    "lint": "oxlint --deny-warnings src test research scripts && dprint check",
+    "lint": "node scripts/check-directives.mjs && oxlint --deny-warnings src test research scripts && dprint check",
     "format": "dprint fmt",
     "complexity": "oxlint -c oxlint.complexity.json src test research scripts",
     "circular": "dpdm --no-warning --no-tree --no-progress --exit-code circular:1 --transform 'src/**/*.ts' 'research/**/*.ts'",
