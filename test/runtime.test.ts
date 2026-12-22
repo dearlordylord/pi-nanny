@@ -46,16 +46,11 @@ void effectTest(
 void effectTest(
   "attestation child reports/removals cannot invalidate or settle root",
   Effect.gen(function* () {
-    assert.equal(yield* normalizeEvent(event("program_status_removed", { ids: ["nanny-attest"] }), native), undefined)
-    assert.deepEqual(yield* normalizeEvent(event("program_status_removed", { ids: [""] }), native), {
-      type: "invalidate"
-    })
+    assert.equal(normalizeEvent(event("program_status_removed", { ids: ["nanny-attest"] }), native), undefined)
+    assert.deepEqual(normalizeEvent(event("program_status_removed", { ids: [""] }), native), { type: "invalidate" })
+    assert.equal(normalizeEvent(event("program_status_changed", { id: "nanny-attest", record }), native), undefined)
     assert.equal(
-      yield* normalizeEvent(event("program_status_changed", { id: "nanny-attest", record }), native),
-      undefined
-    )
-    assert.equal(
-      yield* normalizeEvent(event("program_status_changed", { id: "", record: { ...record, app: "codex" } }), native),
+      normalizeEvent(event("program_status_changed", { id: "", record: { ...record, app: "codex" } }), native),
       undefined
     )
   })
@@ -64,10 +59,7 @@ void effectTest(
   "working always invalidates and final status preserves outcomes",
   Effect.gen(function* () {
     assert.deepEqual(
-      yield* normalizeEvent(
-        event("program_status_changed", { id: "", record: { ...record, state: "working" } }),
-        native
-      ),
+      normalizeEvent(event("program_status_changed", { id: "", record: { ...record, state: "working" } }), native),
       { type: "invalidate" }
     )
     assert.equal(waitingOutcome("idle", false, undefined), undefined)

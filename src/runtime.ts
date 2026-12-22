@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect"
+import { Effect, Schema, Option } from "effect"
 import type { ControllerPort } from "./controller.js"
 import type { RegisteredInstance } from "./model.js"
 import { bracketedPaste, emptyComposer } from "./receiver.js"
@@ -60,21 +60,23 @@ const Event = Schema.Struct({
 const Changed = Schema.Struct({ id: Schema.String, record: Record })
 const Removed = Schema.Struct({ ids: Schema.Array(Schema.String) })
 export type TerminalEvent = { readonly type: "invalidate" } | { readonly type: "status"; readonly record: StatusRecord }
-export const normalizeEvent = Effect.fn("normalizeEvent")(function* (raw: unknown, instance: RegisteredInstance) {
-  const envelope = (yield* Schema.decodeUnknownEffect(Event)(raw)).payload.event
+export function normalizeEvent(raw: unknown, instance: RegisteredInstance): TerminalEvent | undefined {
+  const decoded = Schema.decodeUnknownOption(Event)(raw)
+  if (Option.isNone(decoded)) return
+  const envelope = decoded.value.payload.event
   const event = envelope.payload
   if (envelope.type !== "block_event" || event.block_id !== instance.address.blockId) return
   if (event.name === "program_status_removed") {
-    if ((yield* Schema.decodeUnknownEffect(Removed)(event.payload)).ids.includes(""))
-      return { type: "invalidate" } satisfies TerminalEvent
+    const removed = Schema.decodeUnknownOption(Removed)(event.payload)
+    if (Option.isSome(removed) && removed.value.ids.includes("")) return { type: "invalidate" }
   }
   if (event.name !== "program_status_changed") return
-  const changed = yield* Schema.decodeUnknownEffect(Changed)(event.payload)
+  const decodedChange = Schema.decodeUnknownOption(Changed)(event.payload)
+  if (Option.isNone(decodedChange)) return
+  const changed = decodedChange.value
   if (changed.id !== "" || !rootRecord(instance, changed.record)) return
-  return changed.record.state === "working"
-    ? ({ type: "invalidate" } satisfies TerminalEvent)
-    : ({ type: "status", record: changed.record } satisfies TerminalEvent)
-})
+  return changed.record.state === "working" ? { type: "invalidate" } : { type: "status", record: changed.record }
+}
 export function subscribe(
   instance: RegisteredInstance,
   receive: (event: TerminalEvent) => void,
@@ -84,16 +86,8 @@ export function subscribe(
   return rex.watch(
     instance.address,
     (raw) => {
-      Effect.runFork(
-        normalizeEvent(raw, instance).pipe(
-          Effect.match({
-            onFailure: () => {},
-            onSuccess: (event) => {
-              if (event !== undefined) receive(event)
-            }
-          })
-        )
-      )
+      const event = normalizeEvent(raw, instance)
+      if (event !== undefined) receive(event)
     },
     failed
   )
