@@ -1,4 +1,4 @@
-import { Context, Data, Effect, Layer, Option, Schema } from "effect"
+import { Context, Data, Effect, Layer, Option, Ref, Schema } from "effect"
 import { spawn } from "node:child_process"
 import { createInterface } from "node:readline"
 import type { RexAddress } from "./model.js"
@@ -35,12 +35,12 @@ function args(address: RexAddress, operation: RexOperation): readonly string[] {
 export const RexLive = Layer.effect(
   Rex,
   Effect.gen(function* () {
-    const watchers = yield* Effect.acquireRelease(
-      Effect.sync(() => new Set<() => void>()),
-      (all) =>
+    const watchers = yield* Effect.acquireRelease(Ref.make<readonly (() => void)[]>([]), (all) =>
+      Effect.flatMap(Ref.getAndSet(all, []), (callbacks) =>
         Effect.sync(() => {
-          for (const close of all) close()
+          for (const close of callbacks) close()
         })
+      )
     )
     return {
       request: (address, operation) =>
@@ -59,30 +59,33 @@ function startWatch(
   address: RexAddress,
   receive: (event: unknown) => void,
   lost: () => void,
-  watchers: Set<() => void>
+  watchers: Ref.Ref<readonly (() => void)[]>
 ) {
   const child = spawn("rex", ["--server", address.server, "events", "-s", address.sessionId, "--json"], {
     stdio: ["ignore", "pipe", "ignore"]
   })
   const lines = createInterface({ input: child.stdout })
-  let closed = false
-  const close = () => {
-    if (closed) return
-    closed = true
-    watchers.delete(close)
+  const closed = Effect.runSync(Ref.make(false))
+  const release = () => {
+    if (Effect.runSync(Ref.getAndSet(closed, true))) return false
+    Effect.runSync(Ref.update(watchers, (all) => all.filter((callback) => callback !== close)))
     lines.close()
     child.kill()
+    return true
+  }
+  const close = () => {
+    release()
   }
   const failed = () => {
-    if (!closed) lost()
-    close()
+    if (release()) lost()
   }
   lines.on("line", (line) => {
+    if (Effect.runSync(Ref.get(closed))) return
     const value = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))(line)
     if (Option.isSome(value)) receive(value.value)
   })
   child.on("error", failed)
   child.on("exit", failed)
-  watchers.add(close)
+  Effect.runSync(Ref.update(watchers, (all) => [...all, close]))
   return close
 }
