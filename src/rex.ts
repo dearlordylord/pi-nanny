@@ -1,4 +1,5 @@
 import { Context, Data, Effect, Layer, Option, Ref, Schema } from "effect"
+import type { Readable } from "node:stream"
 import { spawn } from "node:child_process"
 import { createInterface } from "node:readline"
 import type { RexAddress } from "./model.js"
@@ -32,38 +33,41 @@ function args(address: RexAddress, operation: RexOperation): readonly string[] {
       return [...server, "block", "call", ...route, "write", JSON.stringify({ data: operation.data })]
   }
 }
-export const RexLive = Layer.effect(
-  Rex,
-  Effect.gen(function* () {
-    const watchers = yield* Effect.acquireRelease(Ref.make<readonly (() => void)[]>([]), (all) =>
-      Effect.flatMap(Ref.getAndSet(all, []), (callbacks) =>
-        Effect.sync(() => {
-          for (const close of callbacks) close()
-        })
+export interface WatchProcess {
+  readonly stdout: Readable
+  readonly on: (event: "error" | "exit", receive: () => void) => void
+  readonly kill: () => void
+}
+export const makeRexLayer = (openWatch: (address: RexAddress) => WatchProcess) =>
+  Layer.effect(
+    Rex,
+    Effect.gen(function* () {
+      const watchers = yield* Effect.acquireRelease(Ref.make<readonly (() => void)[]>([]), (all) =>
+        Effect.flatMap(Ref.getAndSet(all, []), (callbacks) =>
+          Effect.sync(() => {
+            for (const close of callbacks) close()
+          })
+        )
       )
-    )
-    return {
-      request: (address, operation) =>
-        command("rex", args(address, operation)).pipe(
-          Effect.mapError((cause) => new RexError({ operation: operation.type, cause }))
-        ),
-      watch: (address, receive, lost) =>
-        Effect.try({
-          try: () => startWatch(address, receive, lost, watchers),
-          catch: (cause) => new RexError({ operation: "watch", cause })
-        })
-    } satisfies RexApi
-  })
-)
+      return {
+        request: (address, operation) =>
+          command("rex", args(address, operation)).pipe(
+            Effect.mapError((cause) => new RexError({ operation: operation.type, cause }))
+          ),
+        watch: (address, receive, lost) =>
+          Effect.try({
+            try: () => startWatch(openWatch(address), receive, lost, watchers),
+            catch: (cause) => new RexError({ operation: "watch", cause })
+          })
+      } satisfies RexApi
+    })
+  )
 function startWatch(
-  address: RexAddress,
+  child: WatchProcess,
   receive: (event: unknown) => void,
   lost: () => void,
   watchers: Ref.Ref<readonly (() => void)[]>
 ) {
-  const child = spawn("rex", ["--server", address.server, "events", "-s", address.sessionId, "--json"], {
-    stdio: ["ignore", "pipe", "ignore"]
-  })
   const lines = createInterface({ input: child.stdout })
   const closed = Effect.runSync(Ref.make(false))
   const release = () => {
@@ -89,3 +93,9 @@ function startWatch(
   Effect.runSync(Ref.update(watchers, (all) => [...all, close]))
   return close
 }
+
+export const RexLive = makeRexLayer((address) =>
+  spawn("rex", ["--server", address.server, "events", "-s", address.sessionId, "--json"], {
+    stdio: ["ignore", "pipe", "ignore"]
+  })
+)
