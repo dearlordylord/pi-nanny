@@ -5,9 +5,9 @@ import { qualifiedAgent, verifyNativePane } from "../src/identity.js"
 import { Rex } from "../src/rex.js"
 import { rexFixture } from "./rex-fixture.js"
 import type { RegisteredInstance } from "../src/model.js"
-void effectTest(
+effectTest(
   "agent qualification ignores task text and working directory arguments",
-  Effect.gen(function* () {
+  Effect.sync(function () {
     for (const kind of ["codex", "claude"]) {
       for (const task of [
         '"fix app-server bug"',
@@ -21,7 +21,7 @@ void effectTest(
     }
   })
 )
-void effectTest(
+effectTest(
   "shared daemon cannot prove a client pane or a terminal",
   Effect.gen(function* () {
     const fixture = rexFixture()

@@ -1,4 +1,9 @@
 import { readFile as readFileCallback, readlink as readlinkCallback } from "node:fs"
+import { Effect, Schema } from "effect"
+import { client } from "./http.js"
+import { AgentKind, InstanceId, RexAddress, RegisteredInstance } from "./model.js"
+import { nativeSnapshot, qualifiedAgent } from "./identity.js"
+import { command } from "./transport.js"
 const readFile = (path: string, encoding: "utf8") =>
   Effect.callback<string, Error>((resume) => {
     readFileCallback(path, encoding, (error, value) => resume(error ? Effect.fail(error) : Effect.succeed(value)))
@@ -7,12 +12,7 @@ const readlink = (path: string) =>
   Effect.callback<string, Error>((resume) => {
     readlinkCallback(path, (error, value) => resume(error ? Effect.fail(error) : Effect.succeed(value)))
   })
-import { Effect, Schema } from "effect"
-import { client } from "./http.js"
-import { AgentKind, InstanceId, RexAddress, RegisteredInstance } from "./model.js"
 
-import { nativeSnapshot, qualifiedAgent } from "./identity.js"
-import { command } from "./transport.js"
 const Config = Schema.Struct({
   id: InstanceId,
   kind: AgentKind,

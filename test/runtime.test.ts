@@ -14,18 +14,18 @@ const record = { state: "done", app: "claude-code", updated_at: "2026-12-22T00:0
 function event(name: string, payload: unknown) {
   return { payload: { event: { type: "block_event", payload: { block_id: "block:test", name, payload } } } }
 }
-void effectTest(
+effectTest(
   "native statuses require root, agent app and registered owner",
-  Effect.gen(function* () {
+  Effect.sync(function () {
     assert.ok(rootRecord(native, record))
     assert.equal(rootRecord(native, { ...record, app: "codex" }), false)
     assert.equal(rootRecord(native, { ...record, owner: { pid: 99 } }), false)
     assert.equal(rootRecord(native, { ...record, id: "nanny-attest" }), false)
   })
 )
-void effectTest(
+effectTest(
   "Docker root owner is distinct from inner process identity",
-  Effect.gen(function* () {
+  Effect.sync(function () {
     const docker: RegisteredInstance = {
       ...native,
       identity: {
@@ -43,9 +43,9 @@ void effectTest(
     assert.equal(rootRecord(docker, { ...record, app: "nanny" }), false)
   })
 )
-void effectTest(
+effectTest(
   "attestation child reports/removals cannot invalidate or settle root",
-  Effect.gen(function* () {
+  Effect.sync(function () {
     assert.equal(normalizeEvent(event("program_status_removed", { ids: ["nanny-attest"] }), native), undefined)
     assert.deepEqual(normalizeEvent(event("program_status_removed", { ids: [""] }), native), { type: "invalidate" })
     assert.equal(normalizeEvent(event("program_status_changed", { id: "nanny-attest", record }), native), undefined)
@@ -55,9 +55,9 @@ void effectTest(
     )
   })
 )
-void effectTest(
+effectTest(
   "working always invalidates and final status preserves outcomes",
-  Effect.gen(function* () {
+  Effect.sync(function () {
     assert.deepEqual(
       normalizeEvent(event("program_status_changed", { id: "", record: { ...record, state: "working" } }), native),
       { type: "invalidate" }
@@ -69,9 +69,9 @@ void effectTest(
     assert.equal(waitingOutcome("error", true, undefined), "failed")
   })
 )
-void effectTest(
+effectTest(
   "late hook origin cannot mutate replacement runtime",
-  Effect.gen(function* () {
+  Effect.sync(function () {
     assert.ok(sameOrigin(native.identity, native.identity))
     assert.equal(sameOrigin(native.identity, { ...native.identity, start: "new-start" }), false)
     assert.equal(sameOrigin(native.identity, { ...native.identity, pid: 99 }), false)
