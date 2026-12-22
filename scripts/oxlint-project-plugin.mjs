@@ -2,30 +2,7 @@ const report = (context, node, message) => {
   context.report({ node, message })
 }
 
-const reportRestricted = (context, node, message) => {
-  const lines = context.sourceCode.text.split(/\r?\n/)
-  const lineIndex = node.loc.start.line - 1
-  const previousLine = lines[lineIndex - 1] ?? ""
-  const currentLine = lines[lineIndex] ?? ""
-  let nextLineSuppression = false
-  for (let cursor = lineIndex - 1; cursor >= 0; cursor--) {
-    const candidate = lines[cursor]?.trim() ?? ""
-    if (candidate === "" || candidate === "(") continue
-    nextLineSuppression = candidate.includes("eslint-disable-next-line") && candidate.includes("no-restricted-syntax")
-    break
-  }
-  const prefix = lines.slice(0, lineIndex + 1).join("\n")
-  const disableMatches = [...prefix.matchAll(/eslint-disable(?!-(?:line|next-line))[^\n]*no-restricted-syntax/g)]
-  const enableMatches = [...prefix.matchAll(/eslint-enable[^\n]*no-restricted-syntax/g)]
-  const lastDisable = disableMatches.at(-1)?.index ?? -1
-  const lastEnable = enableMatches.at(-1)?.index ?? -1
-  const suppressed =
-    nextLineSuppression ||
-    (previousLine.includes("eslint-disable-next-line") && previousLine.includes("no-restricted-syntax")) ||
-    (currentLine.includes("eslint-disable-line") && currentLine.includes("no-restricted-syntax")) ||
-    lastDisable > lastEnable
-  if (!suppressed) report(context, node, message)
-}
+const reportRestricted = report
 
 const memberName = (node) => {
   if (node.computed && node.property.type === "Literal") return node.property.value
