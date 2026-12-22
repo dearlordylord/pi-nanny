@@ -1,35 +1,23 @@
-# First implementation unit
+# General nanny implementation
 
-Purpose: define the small accepted implementation direction before writing product code.
-Audience: contributors and product owner.
-Status: implementation sketch, 2026-12-21.
-Authority: user authorized implementing the small extension and first connection to the existing existing project pair; specific delivery limitations below are made explicit for this unit.
-Expected use: implement and review the feature against this sketch.
-Lifecycle: update when an accepted implementation deviation changes an interface or behavior.
+One package preserves the Pi TypeScript extension and `/nanny` command, adds a compiled JavaScript CLI, and moves all bindings and delivery decisions into one explicitly started Mac controller. State is ephemeral.
 
-## Shape choice
+The controller owns schema-derived registered instances with explicit Rex addresses, native/Docker identities, one optional binding per source, binding generation, source activity version, pending outcome candidate, delivery result, last bounded attempt result, and target occupancy keyed by stable block ID within the single Mac Rex server. A registration carries a controller epoch/incarnation token. Pi session enrollment has a separate local revision within its module epoch. Every Pi session, including NANNY_INSTANCE reuse, obtains a fresh verified registration and captures the token returned by registration. A stale facade cannot detach or submit against a replacement registration.
 
-Compared an extension-owned binding controlled by pi commands with an external CLI writing a shared binding file. Choose the extension owner. It avoids filesystem races, durable registration and a second process. Nannies can issue the documented pi commands through existing Rex input. No independent CLI, broker or daemon is introduced.
+`lastAttempt` retains Unknown after bytes may have been written even when a later input or detach has invalidated the binding. Late callbacks never overwrite a newer binding's result. There is no durable history or automatic replay.
 
-The data shape is an optional binding `{ target: { sessionId, blockId, kind }, incarnation: { pid, name, path? }, generation }`, an increasing settled-event counter, and a tagged delivery result `Detached | Attached | HandedOff | Failed | Unknown`. There is one binding per extension instance. Session replacement/reload clears it. Fresh attachment replaces it. Self-targets are rejected.
+Sources store Stop candidates before hook acknowledgement. A current root-status cursor is read before returning hook acknowledgement, so final status must be newer than that cursor. Native working/root prompt removal and every UserPromptSubmit invalidate candidates. Fresh owner-filtered done confirms a candidate; fresh error after working is failed waiting; fresh idle after working is unknown waiting unless explicit interrupt evidence exists. Startup idle cannot notify. Pi's authoritative agent_settled enters the same controller directly.
 
-The capabilities are a pure notification/command policy, an Effect-based Rex adapter, and the pi extension entrypoint. Boundary data is decoded; internal records are readonly. Product code has no unchecked casts, global clock reads or shell interpolation. Effect owns bounded subprocess I/O and cancellation. A small injected Rex port supports deterministic tests without test-framework mocks.
+Native identity retains PID/start/TTY and the immutable executable reported by lsof, rather than mutable ps comm/process.title. Pi is Node with its qualified title or installed CLI path and exact Rex child/foreground PID. This does not prove the loaded JavaScript module against a hostile process. The cooperative local-agent trust boundary is intentional.
 
-## Semantics
+Docker identity separately retains full container ID, inner PID/start ticks/canonical executable/fd0 terminal, and Mac Rex outer docker-tools owner. Registration verifies all fields before and after a fresh output-only challenge, checks the nonce in the exact pane's nanny-attest child, and clears that child in finally. The parent architect accepted controller-origin docker-exec output on the independently verified fd0 TTY instead of a second hook round trip. One registration attempt per pane owns the challenge; keyboard input is never used. Same-PID same-binary exec remains outside the qualified identity guarantee.
 
-- Pi's real `agent_settled` event triggers the notification. Neither `agent_end` nor a model-authored completion message does.
-- Attach affects future settled events, with no immediate retroactive ping. Detach/replace invalidates unsubmitted old work; an in-flight write cannot be recalled.
-- A stop means stopped, including error/cancel, not successful task completion.
-- A generated single-line bounded message identifies the source and tells the nanny how to capture its output. It does not paste the whole answer or transcript.
-- Target process identity is checked at attachment and before handoff. An agent exiting into a shell is not a valid target.
-- Only qualified idle, empty-composer states are eligible. Busy agents, unknown UI layouts, human drafts and dialogs fail visibly. There is no deferred queue or automatic replay. This first version can miss a notification; it does not promise every stop is eventually delivered.
-- Use explicit Rex session/block IDs. Resolve moved blocks when supported, rather than guessing from inherited Codex environment.
-- Real-surface deviation accepted by the lead on 2026-12-21: a combined text-plus-carriage-return write remained in the Codex composer and started no turn. Use text write followed by the real Rex Enter key event. It remains best-effort terminal input. A queued byte count is not an application receipt. Any failure after the first write starts, including Enter failure, is Unknown and is not replayed.
+Root status requires the expected app and current registered owner. Docker root owner is the independently verified outer process, not the inner PID. Attestation app=nanny and child removal cannot establish or invalidate root waiting.
 
-## Verification and installation
+The narrow HTTP endpoint exposes only nanny registration/events/binding/status/capture. It binds Mac loopback, bounds bodies and request time, and accepts explicit loopback or host.docker.internal client URLs. It exposes no arbitrary Rex RPC. Capture verifies the registered source and proxies through Mac.
 
-Deterministic behavioral tests cover attachment, replacement/detach, settlement, stale asynchronous results, empty/busy/draft guards and ambiguous handoff. A real SDK probe exercises the actual extension with fixture model responses. Real disposable Rex/TUI surfaces qualify delivery; preserve user focus and remove task-owned surfaces afterwards. Do not infer end-to-end acceptance from a recording fixture alone.
+The Effect Rex service exposes named process/status/capture/paste/Enter/watch operations. The live Layer owns bounded subprocesses and scoped watch cleanup. Identity is a separate injected Effect service. HTTP controller construction requires both services; no implicit live implementation is imported into tests. Ordinary tests use layers that record named commands, inject status/events/failures, and replace process identity. A PATH sentinel fails the suite if ordinary tests invoke rex, ps, docker or lsof.
 
-Install locally only after applicable code checks and an independent review pass. First live connection is the explicitly authorized existing existing project pi/Codex pair. Inspect the pane state before issuing reload/attach commands. No task instruction is sent to the agents beyond setup and the automatic stop notification.
+Delivery verifies source and target, checks qualified idle/empty receiver input, rechecks identities/activity/binding, bracket-pastes once, rechecks before Enter, and records best-effort handoff. User input can race separate terminal effects; no atomic delivery or agent receipt is promised. Unknown writes are never replayed.
 
-Transport update, 2026-12-21: send the notification as an explicit bracketed paste, then send a separate Enter key event. Raw rapid text followed immediately by Enter remained unsubmitted in the observed Codex TUI. The parent observed bracketed-paste submission on Codex 0.179.0; full product delivery to both real Codex and Claude TUIs passed with a loopback fixture provider. See ../research/evidence/end-to-end.json. Windows is unsupported. Byte receipts count the complete wrapped UTF-8 payload, not just the notification. Embedded paste terminators are rejected before writing. No retries or receiver-acknowledgement guarantee are added.
+Qualified runtime evidence is maintained separately from implementation and ordinary tests. Local/direct Codex is supported; shared daemon automatic association is explicitly rejected. No transcript watcher or idle timeout manufactures settlement. Public Effect Rex packages were inspected; their extension coupling and incompatible dependency versions do not justify adding a runtime dependency.

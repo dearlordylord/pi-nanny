@@ -1,5 +1,6 @@
 import { registerNanny } from "../../src/extension.js"
-import type { RexPort } from "../../src/receiver.js"
+import { Controller } from "../../src/controller.js"
+import type { RegisteredInstance } from "../../src/model.js"
 import { InMemoryCredentialStore, createAssistantMessageEventStream } from "@earendil-works/pi-ai"
 import type { AssistantMessage, StopReason } from "@earendil-works/pi-ai"
 import {
@@ -65,15 +66,37 @@ function qualifyLifecycle(result: { events: string[]; idle: boolean; requests: n
 async function observe(scenario: Scenario, root: string) {
   const events: string[] = []
   const notifications: string[] = []
-  const port: RexPort = {
-    inspect: async () => ({ pid: 1, name: "codex" }),
+  const controller = new Controller({
+    verify: async () => {},
     ready: async () => {},
-    write: async (_target, data) => {
+    enter: async () => {},
+    paste: async (_target, data) => {
       notifications.push(data)
     }
-  }
+  })
+  const instance = (id: string, kind: RegisteredInstance["kind"]): RegisteredInstance => ({
+    id,
+    kind,
+    address: { server: "local", sessionId: "session:test", blockId: `block:${id}` },
+    identity: { _tag: "Native", pid: 1, start: "fixture", executable: kind, tty: "fixture" }
+  })
+  controller.register(instance("source", "pi"))
+  controller.register(instance("target", "codex"))
   const product: ExtensionFactory = (pi) =>
-    registerNanny(pi, port, () => ({ sessionId: "session:source", blockId: "block:source" }))
+    registerNanny(pi, async () => ({
+      attach: async (target) => {
+        controller.attach("source", target)
+      },
+      detach: async () => {
+        controller.detach("source")
+      },
+      event: async (type) => {
+        controller.event("source", type === "start" ? { type } : { type, outcome: "unknown" })
+        while (controller.status("source").result._tag === "Attached" && type === "settled")
+          await new Promise<void>((resolve) => setImmediate(resolve))
+      },
+      status: async () => JSON.stringify(controller.status("source"))
+    }))
   let requests = 0
   let followUpQueued = false
   const extension: ExtensionFactory = (pi) => {
@@ -158,7 +181,7 @@ async function observe(scenario: Scenario, root: string) {
       if (["agent_start", "agent_end", "agent_settled", "auto_retry_start", "auto_retry_end"].includes(event.type))
         events.push(`session:${event.type}`)
     })
-    await session.prompt("/nanny attach session:target block:target codex")
+    await session.prompt("/nanny attach target")
     await session.prompt("offline lifecycle probe")
     if (notifications.length !== 1) throw new Error(`Product extension sent ${notifications.length} notifications`)
     await session.prompt("/nanny detach")

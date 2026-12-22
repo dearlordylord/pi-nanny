@@ -1,74 +1,96 @@
+import { randomUUID } from "node:crypto"
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent"
-import { Nanny } from "./nanny.js"
-import { rex, resolveSourceContact } from "./receiver.js"
-import type { Contact, Kind, RexPort } from "./receiver.js"
-
-const id = /^(session|block):[a-zA-Z0-9-]+$/
-function validContact(sessionId: string, blockId: string): boolean {
-  return id.test(sessionId) && sessionId.startsWith("session:") && id.test(blockId) && blockId.startsWith("block:")
+import { enrollPi, renewPi } from "./enrollment.js"
+import { client } from "./http.js"
+export interface PiController {
+  readonly attach: (target: string) => Promise<void>
+  readonly detach: () => Promise<void>
+  readonly event: (type: "start" | "settled") => Promise<void>
+  readonly status: () => Promise<string>
 }
-function parseAttach(args: string): { target: Contact; kind: Kind } {
-  const [command, sessionId, blockId, kind, extra] = args.trim().split(/\s+/)
-  if (command !== "attach" || sessionId === undefined || blockId === undefined || extra !== undefined)
-    throw new Error("Usage: /nanny attach <session:...> <block:...> <codex|claude>")
-  if (!validContact(sessionId, blockId)) throw new Error("Use full explicit Rex IDs")
-  if (kind !== "codex" && kind !== "claude") throw new Error("Choose codex or claude")
-  return { target: { sessionId, blockId }, kind }
-}
-function sourceFromEnvironment(): Promise<Contact> {
-  return resolveSourceContact(process.env.REX_BLOCK)
-}
-export function registerNanny(
-  pi: ExtensionAPI,
-  port: RexPort,
-  source: () => Contact | undefined | Promise<Contact | undefined>
-) {
-  let nanny: Nanny | undefined
-  let lifecycle = 0
-  const clear = () => {
-    lifecycle += 1
-    nanny?.detach()
-    nanny = undefined
-  }
-  pi.on("session_start", async (_event, ctx) => {
-    clear()
-    const version = lifecycle
+export class PiConnection {
+  current: PiController | undefined
+  private lifecycle = 0
+  async clear(): Promise<void> {
+    this.lifecycle += 1
+    const previous = this.current
+    this.current = undefined
     try {
-      const contact = await source()
-      if (version !== lifecycle) return
-      nanny = contact === undefined ? undefined : new Nanny(port, contact)
-      ctx.ui.setStatus("pi-nanny", "nanny: Detached")
+      await previous?.detach()
+    } catch {}
+  }
+  async start(connect: (version: number) => Promise<PiController>): Promise<boolean> {
+    const version = this.lifecycle + 1
+    await this.clear()
+    if (version !== this.lifecycle) return false
+    const connected = await connect(version)
+    if (version !== this.lifecycle) {
+      try {
+        await connected.detach()
+      } catch {}
+      return false
+    }
+    this.current = connected
+    return true
+  }
+}
+export function registerNanny(pi: ExtensionAPI, connect: (version: number) => Promise<PiController>) {
+  const connection = new PiConnection()
+  pi.on("session_start", async (_event, ctx) => {
+    try {
+      if (await connection.start(connect)) ctx.ui.setStatus("pi-nanny", "nanny: Connected")
     } catch (error) {
-      if (version !== lifecycle) return
-      ctx.ui.setStatus("pi-nanny", "nanny: Source unavailable")
       ctx.ui.notify(String(error), "error")
     }
   })
-  pi.on("session_shutdown", clear)
-  pi.on("agent_start", () => nanny?.started())
+  pi.on("session_shutdown", () => connection.clear())
+  pi.on("agent_start", async () => {
+    await connection.current?.event("start")
+  })
+  pi.on("agent_settled", async () => {
+    await connection.current?.event("settled")
+  })
   pi.registerCommand("nanny", {
-    description: "attach <session> <block> <codex|claude>, detach, status",
+    description: "attach <registered target ID>, detach, status",
     handler: async (args, ctx) => {
       try {
-        if (nanny === undefined) throw new Error("Pi has no explicit Rex source contact")
-        if (args.trim() === "detach") nanny.detach()
-        else if (args.trim() !== "status") {
-          const { kind, target } = parseAttach(args)
-          await nanny.attach(target, kind)
-        }
-        ctx.ui.setStatus("pi-nanny", `nanny: ${nanny.status}`)
-        ctx.ui.notify(nanny.status, "info")
+        const owner = connection.current
+        if (owner === undefined) throw new Error("Configure NANNY_INSTANCE and register with the Mac controller")
+        const [command, target, extra] = args.trim().split(/\s+/)
+        if (command === "detach") await owner.detach()
+        else if (command === "attach" && target !== undefined && extra === undefined) await owner.attach(target)
+        else if (command !== "status") throw new Error("Usage: /nanny attach TARGET_ID | detach | status")
+        ctx.ui.notify(await owner.status(), "info")
       } catch (error) {
         ctx.ui.notify(String(error), "error")
       }
     }
   })
-  pi.on("agent_settled", async (_event, ctx) => {
-    await nanny?.settled(ctx.sessionManager.getSessionId())
-    ctx.ui.setStatus("pi-nanny", `nanny: ${nanny?.status ?? "Detached"}`)
-  })
 }
-
 export default function extension(pi: ExtensionAPI) {
-  registerNanny(pi, rex, sourceFromEnvironment)
+  const enrollmentEpoch = randomUUID()
+  registerNanny(pi, async (version) => {
+    const configured = process.env.NANNY_INSTANCE
+    const enrollment =
+      process.env.NANNY_CONFIG === undefined
+        ? configured === undefined
+          ? undefined
+          : await renewPi(configured, version, enrollmentEpoch)
+        : await enrollPi(process.env.NANNY_CONFIG, version, enrollmentEpoch)
+    if (enrollment === undefined) throw new Error("Set NANNY_INSTANCE to the registered Pi instance ID")
+    const { id, registration } = enrollment
+    return {
+      attach: async (target) => {
+        await client({ op: "attach", id, target, registration })
+      },
+      detach: async () => {
+        await client({ op: "detach", id, registration })
+      },
+      event: async (type) => {
+        const event = type === "start" ? { type } : { type, outcome: "unknown" as const }
+        await client({ op: "hook", id, event, registration })
+      },
+      status: () => client({ op: "status", id, registration })
+    }
+  })
 }
