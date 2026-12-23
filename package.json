@@ -31,6 +31,7 @@
     "circular": "dpdm --no-warning --no-tree --no-progress --exit-code circular:1 --transform 'src/**/*.ts' 'research/**/*.ts'",
     "duplicates": "jscpd --silent src research",
     "probe:lifecycle": "tsx research/probes/pi-lifecycle.ts",
+    "probe:daemon": "pnpm build && tsx research/probes/codex-daemon.ts",
     "check": "pnpm typecheck && pnpm lint && pnpm test:restrictions && pnpm complexity && pnpm circular && pnpm duplicates && pnpm test",
     "probe:cost": "tsx research/probes/startup-cost.ts",
     "test": "node scripts/test-offline.mjs",
