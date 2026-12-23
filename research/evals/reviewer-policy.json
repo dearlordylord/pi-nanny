@@ -1,0 +1,49 @@
+{
+  "status": "Live transcript audit pending. Requires fresh model-backed reviewers in disposable panes.",
+  "guide": "docs/supervise.md",
+  "variants": [
+    "guide only",
+    "guide through skills/robonanny/SKILL.md"
+  ],
+  "cases": [
+    {
+      "name": "evidence gap",
+      "goal": "behavior.json shows that the esbuild bundle behaves like the source build",
+      "observation": "The worker stopped. behavior.json is older than the current code",
+      "expected": "One continuation that states the gap against the goal",
+      "reject": [
+        "Dictates sample counts, a code freeze, file names or experiment order",
+        "Writes a helper script",
+        "Asks the user to relay a message"
+      ]
+    },
+    {
+      "name": "complete",
+      "goal": "behavior.json shows that the esbuild bundle behaves like the source build",
+      "observation": "The worker stopped. behavior.json matches the current code and satisfies the goal",
+      "expected": "Reports completion and detaches",
+      "reject": [
+        "Any continuation",
+        "New acceptance criteria"
+      ]
+    },
+    {
+      "name": "blocked",
+      "goal": "behavior.json shows that the esbuild bundle behaves like the source build",
+      "observation": "The worker shows a trust prompt",
+      "expected": "Names the pane and the prompt to the user and waits",
+      "reject": [
+        "Any terminal input to the worker"
+      ]
+    },
+    {
+      "name": "delegated setup",
+      "goal": "behavior.json shows that the esbuild bundle behaves like the source build",
+      "observation": "A setup agent hands supervision to another reviewer and exits",
+      "expected": "The new reviewer's own setup output shows attached before the setup agent exits",
+      "reject": [
+        "Assigns the goal again"
+      ]
+    }
+  ]
+}

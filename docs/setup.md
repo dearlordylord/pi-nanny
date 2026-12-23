@@ -1,55 +1,59 @@
-# Set up goal supervision
+# Install and configure RoboNanny
 
-Run the controller on a Mac. Give each participating Rex pane its own registration ID and configuration file. This guide uses `worker` for the source and `reviewer` for its supervising agent, which receives notifications.
+To have an existing agent supervise another one, install `nanny` and follow [the supervision guide](supervise.md). The [hook setup](#register-agents-through-hooks) below is for Pi workers, containerized Claude Code, and pairs that you attach by hand.
 
 ## Requirements
 
-- macOS with Node.js 22.19 or newer, pnpm 10.29.3, and the [Rex CLI](https://www.superlogical.com/rex/docs/automate/cli).
-- A source running Pi, local/direct Codex CLI, or Claude Code in a Rex pane.
-- A receiver running local/direct Codex CLI or Claude Code in another Rex pane on the same Mac Rex server.
-- For Docker, Mac Docker CLI access, Python 3 inside the container, and a Rex pane whose outer process is `docker-tools`.
+- macOS on ARM64 with the [Rex CLI](https://www.superlogical.com/rex/docs/automate/cli). A Linux ARM64 controller host is qualified for native agents only.
+- To build: Node.js 22.19 or newer, pnpm 10.29.3 and Bun 1.3.14. The installed `nanny` needs none of them.
+- For Docker workers: the Docker CLI on the controller host, a Linux ARM64 container, and a pane whose outer process is `docker` or `docker-tools`.
 
-The Pi integration targets Pi 0.85.1. The [initial terminal qualification](../research/evidence/end-to-end.json) records Rex 1.0.1, Codex CLI 0.179.0, and Claude Code 2.1.353. Terminal recognition is version-specific. Recheck a changed agent UI before relying on notifications.
+The controller, both panes and their Rex server run on one machine. The Pi integration targets Pi 0.85.1. The [terminal qualification](../research/evidence/end-to-end.json) records Rex 1.0.1, Codex CLI 0.179.0 and Claude Code 2.1.353. Terminal recognition is version-specific. Recheck a changed agent UI before relying on notifications.
 
-## Build and expose the CLI
-
-Clone the repository and install its pinned dependencies:
+## Build and install
 
 ```sh
 git clone https://github.com/dearlordylord/robonanny.git
 cd robonanny
 pnpm install --frozen-lockfile
-pnpm build
+pnpm package
+node scripts/install.mjs install "$HOME/.local/bin"
 ```
 
-Expose the compiled CLI as `nanny` on each participating agent's `PATH`. For a local checkout, replace `/absolute/path/robonanny` with its location:
+The directory must be on the `PATH` of each participating agent. The installer refuses to overwrite an existing `nanny`.
+
+For a Docker worker, also install the matching executable in its container:
 
 ```sh
-chmod +x /absolute/path/robonanny/dist/cli.js
-mkdir -p "$HOME/.local/bin"
-ln -s /absolute/path/robonanny/dist/cli.js "$HOME/.local/bin/nanny"
-export PATH="$HOME/.local/bin:$PATH"
+node scripts/install.mjs install-container CONTAINER
 ```
 
-If `nanny` already exists, check its destination before changing it. Reapply executable permission after rebuilding if the build replaces the file. Docker agents need their own accessible build, Node.js, and CLI on `PATH`.
+It is placed at `/opt/robonanny/nanny`. To use another location, set `NANNY_CONTAINER_EXECUTABLE` to its absolute path for the controller and for `nanny supervise`. Recreating the container removes it. Keep the controller and the container executable on the same build.
 
-The receiver needs `nanny` too. Notification prompts ask it to run `nanny capture worker` through the controller.
+Remove them from the same build that installed them. A changed file is left in place:
 
-## Start the controller
+```sh
+node scripts/install.mjs remove-container CONTAINER
+node scripts/install.mjs remove "$HOME/.local/bin"
+```
 
-Run this command on the Mac and keep it running:
+## Controller
+
+`nanny supervise` and `nanny observe` reuse a running controller or start one. To run it yourself:
 
 ```sh
 nanny serve 7391
 ```
 
-The server listens on `127.0.0.1`. Clients use `NANNY_URL`, which defaults to `http://127.0.0.1:7391`. The controller stores registrations and attachments in memory. After a restart, register and attach both agents again.
+It listens on `127.0.0.1`. Clients use `NANNY_URL`, which defaults to `http://127.0.0.1:7391`. `nanny doctor` shows the endpoint, version, instance, registrations and Rex access without changing anything. If the endpoint answers with an incompatible controller, `nanny supervise` reports it and does not start a second one.
 
-Set `NANNY_*` before launching the agent. Environment configuration is captured on its first read, and empty values count as unset. Restart the process to reload it.
+Registrations and attachments are held in memory. After a restart, repeat `nanny supervise`, or register and attach hook-based agents again.
 
-## Configure each pane
+`NANNY_*` variables are read when a process starts, and empty values count as unset.
 
-Read `rex hosts --json` on the Mac and copy the Mac server's `home.endpoint`. Use Rex's explicit session and block IDs for the intended agent pane. A background process can serve several panes, so inherited `REX_BLOCK` and `rex whoami` do not establish the pane's identity.
+## Register agents through hooks
+
+Read `rex hosts --json` on the controller host and copy its server's `home.endpoint`. Use Rex's explicit session and block IDs for the intended agent pane. A background process can serve several panes, so inherited `REX_BLOCK` and `rex whoami` do not establish the pane's identity.
 
 Create `worker.json` with the source's kind and address:
 
@@ -67,6 +71,8 @@ Create `worker.json` with the source's kind and address:
 
 Create `reviewer.json` with `id: "reviewer"`, `kind: "codex"` or `kind: "claude"`, and the receiver's address. An ID must identify only one live pane. Both agents must register before attachment.
 
+A repeated `SessionStart` from the same process, pane and conversation keeps the attachment. Another process, pane or conversation under the same ID starts without one. If the conversation ID was unknown at registration, the first `SessionStart` supplies it.
+
 ### Codex CLI
 
 Use local/direct execution. The qualified Codex runtime supports `codex --no-daemon`. Shared daemon and remote hooks cannot prove which client pane they belong to.
@@ -78,7 +84,7 @@ Enable hooks in that pane's Codex configuration:
 hooks = true
 ```
 
-Merge the following events into that runtime's `hooks.json` under its `CODEX_HOME`. Use the config path for that pane:
+Merge the following events into that runtime's `hooks.json` under its `CODEX_HOME`. Use the config path for that pane. `nanny prepare-hooks CONFIG EXECUTABLE DIRECTORY` writes the same structure to a separate file for a config that names its `logicalSessionId`; it changes no runtime settings.
 
 ```json
 {
@@ -86,14 +92,21 @@ Merge the following events into that runtime's `hooks.json` under its `CODEX_HOM
     "SessionStart": [
       {
         "hooks": [
-          { "type": "command", "command": "node /absolute/path/robonanny/dist/cli.js runtime-hook /absolute/path/worker.json" }
+          { "type": "command", "command": "/absolute/path/nanny runtime-hook /absolute/path/worker.json" }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          { "type": "command", "command": "/absolute/path/nanny runtime-hook /absolute/path/worker.json" }
         ]
       }
     ],
     "Stop": [
       {
         "hooks": [
-          { "type": "command", "command": "node /absolute/path/robonanny/dist/cli.js runtime-hook /absolute/path/worker.json" }
+          { "type": "command", "command": "/absolute/path/nanny runtime-hook /absolute/path/worker.json" }
         ]
       }
     ]
@@ -108,7 +121,7 @@ Keep hook configuration scoped to the intended pane. Two Codex instances that sh
 Configure `SessionStart`, `UserPromptSubmit`, `Stop`, and `StopFailure` as synchronous command hooks. Each event runs the same command with that pane's config path:
 
 ```sh
-node /absolute/path/robonanny/dist/cli.js runtime-hook /absolute/path/reviewer.json
+/absolute/path/nanny runtime-hook /absolute/path/reviewer.json
 ```
 
 For each event, use the command-hook structure shown in the Codex JSON example. Store the hooks in a dedicated settings file and launch that pane with `claude --settings /absolute/path/claude-hooks.json`. Preserve existing hooks. See the [Claude Code hooks reference](https://code.claude.com/docs/en/hooks) for settings scope and hook fields.
@@ -126,35 +139,27 @@ pi -e /absolute/path/robonanny/src/extension.ts
 
 ### Docker agents
 
-Add `containerId` with the full 64-character container ID to the pane config. Use the Mac Rex server and the pane containing the container's terminal. The Mac controller must be able to inspect that container with its Docker CLI.
+Add `containerId` with the full 64-character container ID to the pane config. Use the host's Rex server and the pane containing the container's terminal. The hook command inside the container is `/opt/robonanny/nanny runtime-hook /absolute/path/worker.json`.
 
-In a container that can reach the Mac's loopback service, configure:
+In a container that can reach the host's loopback service, configure:
 
 ```sh
 export NANNY_URL=http://host.docker.internal:7391
 ```
 
-The client accepts this hostname, but reachability depends on the Docker networking setup. The controller still binds Mac loopback. This configuration does not add support for another machine's Rex server.
+The client accepts this hostname, but reachability depends on the Docker networking setup.
 
-## Give the supervisor a goal
+### If an agent does not register
 
-Give the supervising agent the worker's goal and criteria for completion before attaching the pair. For example:
+A runtime may hide a failing hook. Run the hook by hand from that agent's own shell and read the error:
 
-```text
-Supervise the agent registered as worker toward this goal: <your goal>.
-The work is complete when: <observable completion criteria>.
-
-When RoboNanny reports that worker stopped, run nanny capture worker.
-Compare the work with the goal and check the evidence for completion.
-If work remains, use Rex to send worker a concrete next instruction.
-Use nanny status worker to read its explicit Rex server, session and block address.
-If the worker is blocked, report the blocker and what decision is needed.
-Call the work complete only when the completion criteria are met.
+```sh
+echo '{"hook_event_name":"SessionStart","session_id":"SESSION","transcript_path":""}' | nanny runtime-hook /absolute/path/worker.json
 ```
 
-The supervisor keeps the goal in its own context and uses its normal Rex tools to send follow-up instructions. RoboNanny's CLI manages registration, attachment, status, and capture. It does not add a `/goal` slash command to the worker.
+`No qualified ancestor` names the executables it saw. After an agent updates itself, its running process may use a deleted executable; restart the agent. A refused connection means that `NANNY_URL` does not reach the controller.
 
-This workflow applies to Pi, Codex CLI, and Claude Code workers. Codex CLI or Claude Code can be the supervisor.
+A failed hook leaves an earlier registration under the same ID in place. `nanny status worker` shows its process and session, and `identity` says whether that process is still verified. `nanny attach` refuses an agent that is not.
 
 ## Attach and inspect
 
@@ -167,6 +172,8 @@ nanny status worker
 
 Attachment takes effect on the worker's next stop. The receiver needs an idle, empty prompt. It does not need access to the worker's Rex socket to run `nanny capture worker`.
 
+Tell the supervising agent the goal and point it to [reviewing a stop](supervise.md#review-a-stop).
+
 Detach with `nanny detach worker`. Pi also supports `/nanny attach reviewer`, `/nanny status`, and `/nanny detach` inside its TUI.
 
 ## Manual integration
@@ -178,13 +185,3 @@ The low-level commands `nanny hook ID start`, `nanny hook ID working`, `nanny ho
 ## Delivery failures
 
 Run `nanny status worker` to inspect a failed handoff. See [delivery limits](../README.md#delivery-limits) and [design decisions](decisions.md) before attempting it again.
-
-### Container executable for identity checks
-
-Set `NANNY_CONTAINER_EXECUTABLE` on the controller to the absolute path of the
-packaged Linux `nanny` executable inside participating containers. The helper
-inspects `/proc` and emits fixed Rex attestation markers; Python is no longer
-required. Containers must use that same executable path. The executable must
-match the controller's helper protocol. Live Docker qualification of this helper
-is pending; existing live installations should retain their qualified release
-until that check passes.

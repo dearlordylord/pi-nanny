@@ -8,4 +8,14 @@ Process checks assume cooperative local agents. They cannot prove which JavaScri
 
 Pi's SDK requires Promise-returning command handlers. The isolated [SDK bridge](../src/pi-sdk.ts) is the approved exception, checked by [the bridge guard](../scripts/check-pi-sdk.mjs).
 
-Recovery must preserve intent without replaying uncertain terminal input: a lost receipt cannot distinguish input that was accepted from input that was lost. The proposed [recovery design](../research/recovery/design.md) keeps live ownership and review capabilities ephemeral. It is not yet implemented or approved.
+Recovery must preserve intent without replaying uncertain terminal input: a lost receipt cannot distinguish input that was accepted from input that was lost. The [recovery design](../research/recovery/design.md) persists intent and keeps ownership and review capabilities in memory.
+
+Observation and delivery are separate services because evidence for one is not evidence for the other. A Codex thread can be observed reliably while no terminal is known to show it, so an observer never supplies a destination.
+
+A notification refused before any write is kept until the supervisor is free. Dropping it would lose the first stop whenever the worker finishes during the supervisor's setup turn. This is one pending fact per worker in memory, not a queue.
+
+Rex accepts a block ID in place of a session. Addressing by block keeps a pair working when a pane moves between sessions.
+
+Identity compares what the kernel reports about a process: its executable file, start time and terminal. The command line is not evidence, since a path in it can contain spaces and a process can rewrite it. A hook and the controller run with different locales and time zones, so both read process data in one fixed environment.
+
+The command line uses Effect's CLI module, with stand-ins for the platform services that only its prompts and path options need.

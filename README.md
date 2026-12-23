@@ -8,9 +8,13 @@ Goal supervision for coding agents.
 
 RoboNanny gives Pi, Codex CLI, and Claude Code a supervising agent in [Rex](https://www.superlogical.com/rex). When a worker stops and waits for input, RoboNanny prompts its supervisor to read the worker's terminal. You give the supervisor the goal and ask it to check the result and send the worker back to unfinished work.
 
-For example, attach a Pi worker to a Claude Code supervisor. When Pi stops, Claude receives a prompt with `nanny capture worker`. It can check what Pi did against your goal and use Rex to give Pi the next instruction.
+Ask an agent that is already running:
 
-RoboNanny requires Rex and a controller running on your Mac.
+> Read docs/supervise.md in the RoboNanny checkout. Supervise the existing Codex conversation in the "recorded page" pane toward goal.md. Leave the method to the worker.
+
+It finds the worker, connects both agents and reviews each stop. You do not need to look up IDs, edit hooks or relay messages. See [the supervision guide](docs/supervise.md).
+
+RoboNanny requires Rex and a controller on the machine that runs both panes.
 
 ![A Pi worker stops before verification; its Codex supervisor sends it back to run checks and reviews the result.](assets/demo/goal-supervision.gif)
 
@@ -24,48 +28,43 @@ RoboNanny requires Rex and a controller running on your Mac.
 | Codex CLI, local/direct mode | Yes | Yes |
 | Claude Code | Yes | Yes |
 
-The same goal-supervision workflow covers every supported worker. Codex CLI and Claude Code can supervise each other or another instance of themselves. Each worker has one supervisor at a time. Self-pairing and notification cycles are rejected.
+Codex CLI and Claude Code can supervise each other or another instance of themselves. Each worker has one supervisor at a time. Self-pairing and notification cycles are rejected.
 
-The controller supports native Mac agents and Docker agents in Rex panes on that Mac. Shared Codex daemon/remote hooks and agents on independent remote Rex servers are unsupported. Recognition depends on the agent's process, lifecycle events, and terminal UI. See [setup and runtime requirements](docs/setup.md).
+| Worker | Setup | Stops | Continuation |
+| --- | --- | --- | --- |
+| Codex or Claude Code in a host pane | One command | Yes | Yes |
+| Direct Codex in Docker | One command | Yes | Yes |
+| Claude Code in Docker | Hooks | Yes | Yes |
+| Pi | Extension | Yes | Unqualified |
+| Codex thread on a shared daemon | Opt-in observation | Yes | No |
+
+The controller is qualified on macOS ARM64, and on Linux ARM64 for native agents. Agents on independent remote Rex servers are unsupported. Recognition depends on the agent's process and terminal UI. See [requirements](docs/setup.md#requirements).
 
 ## Why /goal
 
 RoboNanny started as a way to bring back the `/goal` workflow from Codex's Astra sessions and use it with every supported worker. It uses a separate supervising agent in Rex to check the work and decide what remains.
 
-The goal lives in the supervisor's instructions. RoboNanny sends the stop prompt that starts each check. See [how to give the supervisor a goal](docs/setup.md#give-the-supervisor-a-goal).
+The goal lives with the supervisor. RoboNanny sends the stop prompt that starts each check and carries the supervisor's reply.
 
-## Build from source
-
-You need macOS, Node.js 22.19 or newer, pnpm 10.29.3, and the Rex CLI. The package is private and has no npm release.
+## Install
 
 ```sh
 git clone https://github.com/dearlordylord/robonanny.git
 cd robonanny
 pnpm install --frozen-lockfile
-pnpm build
-node dist/cli.js serve 7391
+pnpm package
+node scripts/install.mjs install "$HOME/.local/bin"
 ```
 
-Keep the controller running. Follow [the setup guide](docs/setup.md) to put `nanny` on each agent's `PATH`, register the worker and supervisor, and configure their runtime hooks. The examples use `reviewer` as the supervisor's registration ID.
-
-Once both agents are registered, attach them from another shell:
-
-```sh
-nanny attach worker reviewer
-nanny status worker
-nanny capture worker
-nanny detach worker
-```
-
-`capture` returns the current terminal screen. It does not retrieve a saved transcript. Pi also has `/nanny attach reviewer`, `/nanny status`, and `/nanny detach`.
+The package is private and has no npm release. See [installation](docs/setup.md#build-and-install) for build requirements, Docker workers, hooks and removal.
 
 ## Delivery limits
 
-A notification can start a receiver turn and consume its normal model usage. A stopped worker may have failed or been interrupted. RoboNanny does not judge whether the task succeeded.
+A notification can start a supervisor turn and consume its normal model usage. A stopped worker may have failed or been interrupted. RoboNanny does not judge whether the task succeeded.
 
-The receiver must be idle with an empty, recognized prompt. A busy receiver or draft produces a visible failure. There is no queue or automatic retry. Terminal input is a best-effort handoff, so a successful write does not confirm that the receiving agent processed it.
+The receiver must be idle with an empty, recognized prompt. A notification refused because the supervisor is busy or has a draft is delivered once it is ready, unless the worker resumed or the supervisor has already reviewed that stop. Input that may have been partly written is never repeated. Terminal input is a best-effort handoff, so a successful write does not confirm that the receiving agent processed it.
 
-Registrations and attachments stay in memory. After a controller restart, register and attach the agents again. RoboNanny does not launch agents or assign their tasks.
+Registrations stay in memory. Repeating the setup command restores a pair after a controller restart. RoboNanny does not launch agents.
 
 ## Adding another agent
 

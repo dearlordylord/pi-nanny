@@ -1,23 +1,24 @@
-# Recovery design proposal
+# Recovery design
 
-Status: proposed; requires design evaluation before implementation.
+Status: implemented in [setup.ts](../../src/setup.ts); checked by [setup.test.ts](../../test/setup.test.ts) and the Docker probe.
 
-Persist pairing intent, not executable terminal commands. Use a versioned JSON document in a task-owned directory selected explicitly by the caller. Store logical participant identities, project scope, goal path and content revision, intent revision, explicit detach tombstone and delivery disposition. Do not store goal content or prompt text. Reject unknown versions rather than guessing a migration. Retain until explicit cleanup; use atomic replacement and restrictive file permissions. A failed save must prevent a new write.
+Persist the intended pairing, never terminal commands. One versioned JSON document per worker conversation lives in the user's state directory with private permissions and atomic replacement. It names both logical participants, the goal path and its content hash, whether the goal was assigned, and one disposition. It contains no goal or prompt text. An unknown version is an error, not a guessed migration. A failed save prevents the write that would follow it. Documents stay until the user deletes them.
 
-Process IDs, process start times, pane ownership, readiness, registrations, watch handles and review capabilities remain ephemeral. On restart load intent as requiring reconciliation. Independently resolve both participants and verify current ownership before creating new registrations. A changed process, container or conversation requires explicit rebind. Matching a pane title alone is insufficient. Reconciliation must never start an agent or submit an assignment.
+Process and pane ownership, readiness, registrations, watches and review tokens stay in memory. Recovery resolves and verifies both participants again before it registers them. A changed process, container or conversation needs an explicit rebind. A matching title is not enough.
 
-Before terminal input, persist an uncertain delivery disposition. Persist handoff only after the writer's receipt. A crash between these operations leaves uncertainty. Never replay that operation, including Enter. Fresh evidence can establish activity but cannot prove which input caused it. A new reviewed stop and an independent reviewer decision are required for another continuation.
+Before the first assignment is written, the document records an uncertain outcome. Handoff is recorded only after the terminal accepts the input. A crash in between leaves uncertainty, and nothing replays that input, including Enter. New activity cannot prove which input caused it. Another continuation needs a new stop and a new reviewer decision.
 
-Explicit detach persists a tombstone before removing the binding. Recovery must honor the tombstone even if old participants remain visible. Goal revision changes invalidate review capabilities and require reconciliation against the supplied goal. Missing goals and unavailable participants remain blocked without background retry.
+A detach is recorded before the binding is removed, so it holds even if the controller cannot be reached.
 
-Expected trace outcomes for executable recovery checks:
-
-| Trace | Outcome |
-| --- | --- |
-| Controller restart, same participants | Fresh verification, rebind, no input |
-| Participant replacement | Explicit rebind required, no input |
-| Explicit detach then restart | Detached, no input |
-| Crash during paste or after lost receipt | Uncertain, no replay |
-| Missing goal or changed goal revision | Blocked pending reconciliation |
-
-The blind resend budget for every trace is zero. These are design expectations, not measured live results. No disposable-controller restart trial has been performed.
+| Trace | Outcome | Input sent |
+| --- | --- | --- |
+| Controller restart, same participants | Verified again and rebound; a missed stop is offered for review | None |
+| Reviewer or worker replaced | Explicit rebind required | None |
+| Detached, then setup repeated | Explicit rebind required | None |
+| Crash during the first assignment, or lost receipt | Uncertain; explicit rebind required | None |
+| Same goal, new agent process in the same pane | Explicit rebind required | None |
+| Overlapping setup commands | One waits for the other | One assignment |
+| Goal missing | Setup fails | None |
+| Goal content or path changed | Explicit rebind required | None |
+| Pane moved between Rex sessions | Same registration; the stop missed meanwhile is reported | Notification only |
+| Interrupted continuation | Outcome unknown; its review is spent | None |
