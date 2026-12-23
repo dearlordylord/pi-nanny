@@ -30,3 +30,19 @@ jobs:
       - run: pnpm check
       - run: pnpm build
       - run: pnpm probe:lifecycle
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "22.19.0"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: npm install --prefix "$RUNNER_TEMP/nanny-bun" bun@1.3.14
+      - run: |
+          export PATH="$RUNNER_TEMP/nanny-bun/node_modules/.bin:$PATH"
+          export BUN_INSTALL="$RUNNER_TEMP/nanny-bun-runtime"
+          pnpm package
+          pnpm package:verify
