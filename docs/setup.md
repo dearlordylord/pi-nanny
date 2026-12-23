@@ -130,11 +130,11 @@ Ask the worker to run this command in its main conversation:
 nanny enroll /absolute/path/worker.json
 ```
 
-Codex tells each command which thread runs it, and `nanny enroll` registers that thread. The command needs network access to the controller. Approve it if the Codex sandbox asks.
+Codex tells each command which thread runs it, and `nanny enroll` registers that thread. Commands get their environment from the daemon, so `nanny` must be on the `PATH` of the shell that starts the daemon. Set `NANNY_URL` there too if you use it, as a [Docker agent](#docker-agents) must. The command needs network access to the controller. Approve it if the Codex sandbox asks.
 
 The supervisor is notified when a turn completes, fails, or is interrupted. A worker that waits for an approval or an answer has not stopped, so it sends no notification. `nanny capture worker` shows the wait.
 
-RoboNanny does not know which Rex pane displays the thread. Tell the supervisor which pane to use for its next instruction.
+RoboNanny does not know which Rex pane displays the thread. In the [supervisor's goal](#give-the-supervisor-a-goal), name the pane to use for the next instruction, because `nanny status worker` has no address for it.
 
 The controller reconnects after the daemon restarts. If the daemon stays away, the registration ends and `nanny status worker` reports it as unknown. Enroll and attach again.
 
