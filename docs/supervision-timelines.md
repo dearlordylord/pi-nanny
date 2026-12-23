@@ -15,7 +15,7 @@ Four programs take part. In these examples, the worker is Claude Code and the su
 - **Rex** runs both agents in terminal panes. It types into a pane, reads a screen, and passes on the status that each agent reports.
 - **The controller** is RoboNanny's own process, `nanny serve` on your Mac. It decides when the worker has stopped, then calls the Rex CLI to notify the supervisor.
 
-The controller is a small HTTP server that keeps its state in memory. It is not a message queue. It is also not the shared Codex daemon, which RoboNanny does not support.
+The controller is a small HTTP server that keeps its state in memory. It is not a message queue. It is also not the shared Codex daemon, which [some Codex threads run in](setup.md#codex-in-a-shared-daemon).
 
 The first two sequences were observed on December 23, 2026 with Claude Code 2.1.357, Codex CLI 0.179.0, and Rex 1.0.1. [The receipt](../research/evidence/claude-background-lifecycle.json) has the counts and limits. The samples are small, and another version can behave differently.
 
@@ -90,7 +90,7 @@ This exchange is illustrative:
 
 ### When the notice does not arrive
 
-A notice is one attempt. If it fails, RoboNanny does not wake the supervisor for that stop.
+A notice to a terminal pane is one attempt. If it fails, RoboNanny does not wake the supervisor for that stop. A supervisor in a shared Codex daemon [works differently](#a-supervisor-in-a-shared-codex-daemon).
 
 | What happens | Result |
 | --- | --- |
@@ -101,7 +101,7 @@ A notice is one attempt. If it fails, RoboNanny does not wake the supervisor for
 | Claude resumes, you detach, or Rex fails after the paste begins | `Unknown`. The text may be in Codex's prompt. Clear it, because leftover text blocks later notices. |
 | Either agent registers again | The attachment is gone. Run `nanny attach` again. |
 
-The controller does not retry, because [a second attempt could start the supervisor twice](decisions.md). To see what happened, run `nanny status worker` and read two fields. `lastAttempt.result` has the outcome of the last notice that the controller tried to send. The top-level `result` shows a refusal because another notice was being typed. It [can also be out of date](https://github.com/dearlordylord/robonanny/issues/9) after a notice was sent.
+The controller does not retry in a pane, because [a second attempt could start the supervisor twice](decisions.md). To see what happened, run `nanny status worker` and read two fields. `lastAttempt.result` has the outcome of the last notice that the controller tried to send. The top-level `result` shows a refusal because another notice was being typed. It [can also be out of date](https://github.com/dearlordylord/robonanny/issues/9) after a notice was sent.
 
 Two habits prevent most failures:
 
@@ -109,6 +109,45 @@ Two habits prevent most failures:
 - Keep drafts out of the supervisor's prompt.
 
 If you press Esc in Claude, the `Stop` hook does not run. Claude reports `idle`, and the notice says `unknown` instead of `completed`.
+
+### A supervisor in a shared Codex daemon
+
+If the supervisor is a thread in a shared Codex daemon, the controller talks to the daemon instead of typing into a pane. A busy supervisor delays the notice and does not lose it.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant W as Worker
+    participant C as Controller
+    participant D as Codex daemon
+    participant S as Supervisor<br/>thread
+
+    W->>C: Stopped
+    loop While the thread runs a turn or waits for an approval
+        C->>D: Is the thread busy?
+    end
+    Note over C: Checks that the worker<br/>is still stopped
+    C->>D: The notice, with an ID
+    D->>S: The notice starts a turn
+    C->>D: Is the ID in the conversation?
+    alt It is there
+        Note over C: Records HandedOff
+    else The turn was interrupted before the notice entered it
+        Note over C: Waits and sends again,<br/>three times at most
+    end
+```
+
+| What happens | Result |
+| --- | --- |
+| The supervisor is in a turn or waits for an approval | `Waiting`, then `HandedOff`. |
+| Several workers stop at the same time | Every notice arrives. Codex can put them in one turn. |
+| The connection to the daemon is lost | `Waiting`. After it reconnects, the controller looks for the notice before it sends anything. |
+| The worker resumes while its notice waits | The notice is dropped, and no failure is recorded. The next stop sends a new one. |
+| The worker resumes after its notice was sent and before it was seen in the conversation | `Unknown`. |
+| The thread is not loaded, for example after a daemon restart | `Waiting`, until an open Codex window reconnects or you resume the thread. |
+| Codex refuses the notice, for example while it prepares to restart | `Waiting` for about a minute of refusals, then `Unknown` with the reason. |
+| Codex drops the notice three times, for example because a prompt hook blocks it | `Unknown`. |
+| You remove the turn that took the notice before it was seen there | `Unknown`. It is not sent again. |
 
 ## A worker stops while its subagents run
 
@@ -168,7 +207,7 @@ Three conditions limit this case:
 
 - Claude Code has reported `working` while it waits on background commands [since version 2.1.326](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md). Older versions were not tested.
 - A subagent or command that never ends can hold the status at `working`. RoboNanny has no timeout, so [the supervisor is not told](https://github.com/dearlordylord/robonanny/issues/8).
-- The last notice is still a single attempt. The [failures above](#when-the-notice-does-not-arrive) apply.
+- The last notice to a terminal pane is still a single attempt. The [failures above](#when-the-notice-does-not-arrive) apply.
 
 ## A supervisor for Karpathy's autoresearch
 

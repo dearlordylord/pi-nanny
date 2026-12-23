@@ -6,7 +6,7 @@ Run the controller on a Mac. Give each participating Rex pane its own registrati
 
 - macOS with Node.js 22.19 or newer, pnpm 10.29.3, and the [Rex CLI](https://www.superlogical.com/rex/docs/automate/cli).
 - A source running Pi, local/direct Codex CLI, or Claude Code in a Rex pane, or a Codex thread in a shared daemon.
-- A receiver running local/direct Codex CLI or Claude Code in another Rex pane on the same Mac Rex server.
+- A receiver running local/direct Codex CLI or Claude Code in another Rex pane on the same Mac Rex server, or another Codex thread in a shared daemon.
 - For Docker, Mac Docker CLI access, Python 3 inside the container, and a Rex pane whose outer process is `docker-tools`.
 
 The Pi integration targets Pi 0.85.1. The [initial terminal qualification](../research/evidence/end-to-end.json) records Rex 1.0.1, Codex CLI 0.179.0, and Claude Code 2.1.353. Terminal recognition is version-specific. Recheck a changed agent UI before relying on notifications.
@@ -69,7 +69,7 @@ Create `reviewer.json` with `id: "reviewer"`, `kind: "codex"` or `kind: "claude"
 
 ### Codex CLI
 
-Use local/direct execution. The qualified Codex runtime supports `codex --no-daemon`. For a worker in a shared daemon, follow [the next section](#codex-in-a-shared-daemon) instead.
+Use local/direct execution. The qualified Codex runtime supports `codex --no-daemon`. For a thread in a shared daemon, follow [the next section](#codex-in-a-shared-daemon) instead.
 
 Enable hooks in that pane's Codex configuration:
 
@@ -108,7 +108,7 @@ Keep hook configuration scoped to the intended pane. Two Codex instances that sh
 
 ### Codex in a shared daemon
 
-A thread in a shared Codex daemon can be a worker, not a supervisor. The daemon's hooks cannot identify one thread's terminal, so this setup uses no hooks and no Rex address. The worker registers its own thread.
+A thread in a shared Codex daemon can be a worker or a supervisor. The daemon's hooks cannot identify one thread's terminal, so this setup uses no hooks and no Rex address. Each thread registers itself.
 
 Create `worker.json` with the absolute path of the daemon's control socket:
 
@@ -132,13 +132,17 @@ nanny enroll /absolute/path/worker.json
 
 Codex tells each command which thread runs it, and `nanny enroll` registers that thread. Commands get their environment from the daemon, so `nanny` must be on the `PATH` of the shell that starts the daemon. A login profile that replaces `PATH` must include it too. Set `NANNY_URL` there too if you use it, as a [Docker agent](#docker-agents) must. The command needs network access to the controller. Approve it if the Codex sandbox asks.
 
+For a supervisor, create `reviewer.json` in the same form with `"id": "reviewer"`, and ask the supervising thread to enroll with it. The worker and the supervisor can share one daemon, use different ones, or run on different sides: a thread can supervise an agent in a Rex pane, and the reverse.
+
 The supervisor is notified when a turn completes, fails, or is interrupted. A worker that waits for an approval or an answer has not stopped, so it sends no notification. `nanny capture worker` shows the wait.
 
 RoboNanny does not know which Rex pane displays the thread. In the [supervisor's goal](#give-the-supervisor-a-goal), name the pane to use for the next instruction, because `nanny status worker` has no address for it.
 
+A supervising thread gets each notification as a message in its conversation. It runs with the thread's own settings, and its approval requests appear in the thread's window. After a daemon restart, notifications wait until the thread is loaded again. An open Codex window does that when it reconnects. Otherwise, resume the thread in Codex.
+
 The controller reconnects after the daemon restarts. If the daemon stays away for ten minutes, or the thread has no turns for that long, the registration ends and `nanny status worker` reports it as unknown. Enroll and attach again.
 
-A new conversation is a new thread. Run `nanny remove worker`, then enroll and attach again.
+A new conversation is a new thread. Run `nanny remove` with its registration ID, then enroll and attach again. Until then, a supervisor's notifications keep going to the old thread.
 
 ### Claude Code
 
@@ -204,7 +208,7 @@ nanny attach worker reviewer
 nanny status worker
 ```
 
-Attachment takes effect on the worker's next stop. The receiver needs an idle, empty prompt. It does not need access to the worker's Rex socket to run `nanny capture worker`.
+Attachment takes effect on the worker's next stop. A receiver in a Rex pane needs an idle, empty prompt. A receiver thread in a shared daemon can be busy, and `nanny status worker` shows `Waiting` until the notification arrives. The receiver does not need access to the worker's Rex socket to run `nanny capture worker`.
 
 Detach with `nanny detach worker`. `nanny remove worker` also deletes the registration. Pi also supports `/nanny attach reviewer`, `/nanny status`, and `/nanny detach` inside its TUI.
 
@@ -216,4 +220,4 @@ The low-level commands `nanny hook ID start`, `nanny hook ID working`, `nanny ho
 
 ## Delivery failures
 
-Run `nanny status worker` to inspect a failed handoff. See [delivery limits](../README.md#delivery-limits) and [design decisions](decisions.md) before attempting it again.
+Run `nanny status worker` to inspect a failed handoff. `Failed` means that nothing was sent. `Unknown` means that the text may have arrived. See [delivery limits](../README.md#delivery-limits) and [design decisions](decisions.md) before attempting it again.
