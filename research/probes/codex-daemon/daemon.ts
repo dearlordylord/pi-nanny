@@ -3,7 +3,7 @@ import { connect, createServer } from "node:net"
 import type { Socket } from "node:net"
 import { Duplex, Readable, Writable } from "node:stream"
 import { eventually } from "./check.js"
-import { listen, pids, run, start, write } from "./host.js"
+import { gone, listen, mac, pids, run, start, write } from "./host.js"
 import type { Host } from "./host.js"
 
 const config = (host: Host, fixturePort: number) => `
@@ -25,10 +25,7 @@ default_mode_request_user_input = true
 const end = Effect.fn("end")(function* (host: Host, pattern: string, signal: "KILL" | "TERM") {
   const found = yield* pids(host, pattern)
   if (found.length > 0) yield* run(host, "sh", "-c", 'kill -s "$0" "$@" || true', signal, ...found)
-  yield* eventually(
-    "process exit",
-    pids(host, pattern).pipe(Effect.map((left) => (left.length === 0 ? true : undefined)))
-  )
+  yield* gone(host, pattern)
 })
 
 /** Codex binds the socket in a directory all daemons share and leaves only a link at the path it was given. */
@@ -38,6 +35,7 @@ const removeSocket = (host: Host, path: string) =>
 /** The controller observes through a path of its own, so it can be cut off while the owner stays connected. */
 const nativeLink = Effect.fn("nativeLink")(function* (daemon: string, path: string) {
   const clients = new Set<Socket>()
+  let traffic = ""
   const relay = createServer((client) => {
     const upstream = connect(daemon)
     clients.add(client)
@@ -48,6 +46,7 @@ const nativeLink = Effect.fn("nativeLink")(function* (daemon: string, path: stri
     upstream.once("close", () => client.destroy())
     client.on("error", () => client.destroy())
     upstream.on("error", () => upstream.destroy())
+    upstream.on("data", (chunk) => (traffic += chunk.toString("utf8")))
     client.pipe(upstream).pipe(client)
   })
   yield* listen(relay, { path })
@@ -59,7 +58,13 @@ const nativeLink = Effect.fn("nativeLink")(function* (daemon: string, path: stri
     restore: Effect.callback<void>((resume) => {
       relay.listen(path, () => resume(Effect.void))
     }),
-    observed: Effect.sync(() => clients.size > 0)
+    observed: Effect.sync(() => clients.size > 0),
+    released: eventually(
+      "end of the observer's connections",
+      Effect.sync(() => (clients.size === 0 ? true : undefined))
+    ),
+    /** Everything the daemon sent to the observer. Nothing sits between the two in a container. */
+    traffic: Effect.sync((): string | undefined => traffic)
   }
 })
 
@@ -70,7 +75,9 @@ const containerLink = Effect.fn("containerLink")(function* (host: Host, daemon: 
   return {
     sever: run(host, "rm", path).pipe(Effect.andThen(end(host, proxy, "TERM"))),
     restore,
-    observed: pids(host, proxy).pipe(Effect.map((found) => found.length > 0))
+    observed: pids(host, proxy).pipe(Effect.map((found) => found.length > 0)),
+    released: gone(mac, proxy).pipe(Effect.andThen(gone(host, proxy))),
+    traffic: Effect.succeed<string | undefined>(undefined)
   }
 })
 

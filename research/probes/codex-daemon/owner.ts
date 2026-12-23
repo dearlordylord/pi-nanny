@@ -95,10 +95,6 @@ export const connectOwner = Effect.fn("connectOwner")(function* (
     question: (turnId: string) => received("question", Question, (frame) => frame.params.turnId === turnId),
     answer: (id: number, result: object) => send({ id, result }),
     interrupt: (threadId: string, turnId: string) => request("turn/interrupt", { threadId, turnId }, Schema.Unknown),
-    resume: (threadId: string) => request("thread/resume", { threadId }, Schema.Unknown),
-    closed: eventually(
-      "owner disconnect",
-      Effect.sync(() => (socket.readyState === WebSocket.CLOSED ? true : undefined))
-    )
+    resume: (threadId: string) => request("thread/resume", { threadId }, Schema.Unknown)
   }
 })

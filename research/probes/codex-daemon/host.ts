@@ -2,7 +2,7 @@ import { Data, Effect } from "effect"
 import { execFile, spawn } from "node:child_process"
 import type { ExecFileException } from "node:child_process"
 import type { ListenOptions, Server } from "node:net"
-import { ProbeError } from "./check.js"
+import { ProbeError, eventually } from "./check.js"
 
 class RunError extends Data.TaggedError("RunError")<{
   readonly args: readonly string[]
@@ -19,6 +19,8 @@ export interface Host {
   readonly prefix: readonly string[]
   readonly root: string
 }
+
+export const mac = { prefix: [] }
 
 export const run = (host: Pick<Host, "prefix">, ...args: readonly string[]) =>
   Effect.callback<string, RunError>((resume) => {
@@ -49,6 +51,12 @@ export const pids = (host: Pick<Host, "prefix">, pattern: string) =>
     Effect.map((text) => text.split("\n").filter((line) => line !== ""))
   )
 
+export const gone = (host: Pick<Host, "prefix">, pattern: string) =>
+  eventually(
+    `end of the processes that match ${pattern}`,
+    pids(host, pattern).pipe(Effect.map((left) => (left.length === 0 ? true : undefined)))
+  )
+
 /** A busy container can stall for many seconds on each disk write, so the worker's files stay in memory there. */
 const temporary = (containerId: string | undefined) => (containerId === undefined ? "/tmp" : "/dev/shm")
 
@@ -56,7 +64,7 @@ export const makeHost = Effect.fn("makeHost")(function* (container: string | und
   const containerId =
     container === undefined
       ? undefined
-      : (yield* run({ prefix: [] }, "docker", "inspect", "--format", "{{.Id}}", container)).trim()
+      : (yield* run(mac, "docker", "inspect", "--format", "{{.Id}}", container)).trim()
   const prefix = containerId === undefined ? [] : ["docker", "exec", "-i", containerId]
   return {
     ...(containerId === undefined ? {} : { containerId }),

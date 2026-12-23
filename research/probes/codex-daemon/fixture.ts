@@ -108,10 +108,11 @@ export const makeFixture = Effect.gen(function* () {
     port,
     requests,
     outside,
-    held: eventually(
-      "held turn",
-      Effect.sync(() => (held.size > 0 ? true : undefined))
-    ),
+    holds: (count: number) =>
+      eventually(
+        "held turn",
+        Effect.sync(() => (held.size === count ? true : undefined))
+      ),
     release: Effect.sync(() => {
       for (const finish of held) finish()
     })
