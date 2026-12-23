@@ -1,0 +1,28 @@
+{
+  "codexVersion": "0.180.0",
+  "mode": "docker",
+  "passed": [
+    "two workers enroll themselves from their own threads",
+    "a completed turn is reported once, under its own worker",
+    "capture shows the final message and the command",
+    "a failed and an interrupted turn are reported as such",
+    "approval and user input pause a turn without a report",
+    "turns that end together are each handed off or visibly failed",
+    "a turn that ends while the observer is cut off is reported once after it reconnects",
+    "a daemon killed in mid-turn is reported as one interruption, and the resumed thread is followed",
+    "a busy supervisor gets no paste, and the failure shows",
+    "detach and remove stop the reports and the observation",
+    "the model provider saw only the owner"
+  ],
+  "simultaneousTurnEnds": [
+    {
+      "result": "HandedOff"
+    },
+    {
+      "result": "Failed",
+      "message": "Target already has a writer"
+    }
+  ],
+  "fixtureRequests": 22,
+  "externalModelRequests": 0
+}
