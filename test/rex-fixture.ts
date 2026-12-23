@@ -1,4 +1,5 @@
 import { Effect, Layer } from "effect"
+import { CodexDaemon } from "../src/codex-daemon.js"
 import type { IdentityApi } from "../src/identity.js"
 import { Identity } from "../src/identity.js"
 import { Rex, RexError } from "../src/rex.js"
@@ -9,6 +10,7 @@ export function rexFixture(
   hooks: {
     readonly verify?: IdentityApi["verify"]
     readonly request?: (address: RexAddress, operation: RexOperation) => void
+    readonly codex?: CodexDaemon["Service"]
   } = {}
 ) {
   const observe = hooks.request ?? (() => {})
@@ -53,7 +55,18 @@ export function rexFixture(
     attest: () => Effect.void,
     owner: (instance) => Effect.succeed(instance)
   })
-  return { layer: Layer.merge(rexLayer, identityLayer), requests, watchers, statuses, captures, failures }
+  const codexLayer = Layer.succeed(
+    CodexDaemon,
+    hooks.codex ?? { open: () => Effect.die("This test has no Codex daemon") }
+  )
+  return {
+    layer: Layer.mergeAll(rexLayer, identityLayer, codexLayer),
+    requests,
+    watchers,
+    statuses,
+    captures,
+    failures
+  }
 }
 
 function capture(captures: ReadonlyMap<string, string>, key: string): string {

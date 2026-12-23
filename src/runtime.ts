@@ -1,7 +1,7 @@
 import { Data, Effect, Schema, Option } from "effect"
 import type { ControllerPort } from "./controller.js"
 import { DeliveryError } from "./controller.js"
-import type { TerminalInstance } from "./model.js"
+import type { RegisteredInstance, TerminalInstance } from "./model.js"
 import { bracketedPaste, emptyComposer } from "./receiver.js"
 import type { RexApi } from "./rex.js"
 class RuntimeError extends Data.TaggedError("RuntimeError")<{ readonly message: string }> {}
@@ -35,7 +35,7 @@ const delivery = <A, E>(operation: string, effect: Effect.Effect<A, E>) =>
   effect.pipe(Effect.mapError((cause) => new DeliveryError({ operation, cause })))
 export function receiverPort<E>(
   rex: RexApi,
-  verify: (instance: TerminalInstance) => Effect.Effect<void, E>
+  verify: (instance: RegisteredInstance) => Effect.Effect<void, E>
 ): ControllerPort {
   return {
     verify: (instance) => delivery("verify", verify(instance)),

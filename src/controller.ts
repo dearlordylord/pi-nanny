@@ -6,17 +6,18 @@ import type {
   Candidate,
   DeliveryResult,
   Outcome,
-  TerminalInstance,
-  SourceState
+  RegisteredInstance,
+  SourceState,
+  TerminalInstance
 } from "./model.js"
-import { occupantKey } from "./model.js"
+import { isDaemonThread, occupantKey } from "./model.js"
 export class ControllerError extends Data.TaggedError("ControllerError")<{ readonly message: string }> {}
 export class DeliveryError extends Data.TaggedError("DeliveryError")<{
   readonly operation: string
   readonly cause: unknown
 }> {}
 export interface ControllerPort {
-  readonly verify: (instance: TerminalInstance) => Effect.Effect<void, DeliveryError>
+  readonly verify: (instance: RegisteredInstance) => Effect.Effect<void, DeliveryError>
   readonly ready: (instance: TerminalInstance) => Effect.Effect<void, DeliveryError>
   readonly paste: (instance: TerminalInstance, text: string) => Effect.Effect<void, DeliveryError>
   readonly enter: (instance: TerminalInstance) => Effect.Effect<void, DeliveryError>
@@ -26,7 +27,7 @@ export type SourceEvent = (
   | { readonly type: "stop" | "settled"; readonly outcome: Outcome }
 ) & { readonly attribution?: Attribution | undefined }
 export interface Controller {
-  readonly register: (instance: TerminalInstance) => Effect.Effect<void>
+  readonly register: (instance: RegisteredInstance) => Effect.Effect<void>
   readonly remove: (id: string) => Effect.Effect<void>
   readonly detach: (id: string) => Effect.Effect<void>
   readonly status: (id: string) => Effect.Effect<SourceState, ControllerError>
@@ -219,9 +220,11 @@ export const makeController = (port: ControllerPort, epoch = "fixture") =>
       attach: (source, target) =>
         Effect.gen(function* () {
           yield* status(source)
-          const receiver = yield* status(target)
-          if (receiver.instance.kind === "pi")
+          const { instance } = yield* status(target)
+          if (instance.kind === "pi")
             return yield* Effect.fail(new ControllerError({ message: "Pi is not a receiver" }))
+          if (isDaemonThread(instance))
+            return yield* Effect.fail(new ControllerError({ message: "A daemon thread is not a receiver" }))
           const model = yield* Ref.get(ref)
           const cycle = (cursor: string | undefined, seen: readonly string[]): boolean =>
             cursor === undefined
@@ -231,18 +234,16 @@ export const makeController = (port: ControllerPort, epoch = "fixture") =>
             return yield* Effect.fail(new ControllerError({ message: "Self-binding or subscription cycle" }))
           yield* update(source, (s) => {
             const next = detached(s)
-            return {
-              ...next,
-              binding: { target: receiver.instance, generation: next.generation },
-              result: { _tag: "Attached" }
-            }
+            return { ...next, binding: { target: instance, generation: next.generation }, result: { _tag: "Attached" } }
           })
         }),
       event: (id, event) =>
         Effect.gen(function* () {
           const state = yield* status(id)
-          if (event.type === "settled" && state.instance.kind !== "pi")
-            return yield* Effect.fail(new ControllerError({ message: "Only Pi has authoritative settled events" }))
+          if (event.type === "settled" && state.instance.kind !== "pi" && !isDaemonThread(state.instance))
+            return yield* Effect.fail(
+              new ControllerError({ message: "Only Pi and daemon threads have authoritative settled events" })
+            )
           const candidate = "outcome" in event ? { outcome: event.outcome } : undefined
           yield* update(id, (s) => ({
             ...s,

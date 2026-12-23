@@ -1,12 +1,12 @@
 import { createServer, request as httpRequest } from "node:http"
 import type { IncomingMessage } from "node:http"
 import { Cause, Config, Data, Effect, Schema } from "effect"
-import { Attribution, InstanceId, TerminalInstance, VerifiedProcessIdentity } from "./model.js"
+import { Attribution, InstanceId, RegisteredInstance, VerifiedProcessIdentity } from "./model.js"
 import type { Service } from "./service.js"
+import { clientTimeout } from "./transport.js"
 const successStatus = 200
 const serverFailureStatus = 500
 const maxBodyBytes = 16384
-const requestTimeout = 10000
 const Outcome = Schema.Literals(["completed", "failed", "interrupted", "unknown"])
 const SourceEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literals(["start", "working"]), attribution: Schema.optional(Attribution) }),
@@ -17,7 +17,7 @@ const SourceEvent = Schema.Union([
   })
 ])
 const Request = Schema.Union([
-  Schema.Struct({ op: Schema.Literal("register"), instance: TerminalInstance }),
+  Schema.Struct({ op: Schema.Literal("register"), instance: RegisteredInstance }),
   Schema.Struct({
     op: Schema.Literal("hook"),
     id: InstanceId,
@@ -124,7 +124,7 @@ export function serve(port: number, service: Service) {
       )
       Effect.runFork(Effect.forkIn(handle, scope))
     })
-    server.requestTimeout = requestTimeout
+    server.requestTimeout = clientTimeout
     server.headersTimeout = 5000
     yield* Effect.acquireRelease(
       Effect.callback<void, HttpError>((resume) => {
@@ -153,7 +153,7 @@ export function client(request: Request, endpoint?: string): Effect.Effect<strin
     return yield* Effect.callback<string, HttpError>((resume) => {
       const outgoing = httpRequest(
         new URL("/nanny", url),
-        { method: "POST", timeout: requestTimeout, headers: { "Content-Type": "application/json" } },
+        { method: "POST", timeout: clientTimeout, headers: { "Content-Type": "application/json" } },
         (response) => {
           const chunks: Buffer[] = []
           response.on("data", (chunk: Buffer) => chunks.push(chunk))

@@ -2,12 +2,13 @@
 import { runtimeHook } from "./enrollment.js"
 import { readFile as readFileCallback } from "node:fs"
 import { Data, Effect, Layer, Schema } from "effect"
+import { CodexDaemonLive } from "./codex-daemon.js"
 import { IdentityLive } from "./identity.js"
 import { RexLive } from "./rex.js"
 import { makeService } from "./service.js"
 import { client, serve } from "./http.js"
 import type { Request } from "./http.js"
-import { TerminalInstance } from "./model.js"
+import { RegisteredInstance } from "./model.js"
 class CliError extends Data.TaggedError("CliError")<{ readonly message: string }> {}
 
 const maximumPort = 65535
@@ -37,7 +38,7 @@ function request(args: readonly string[]): Effect.Effect<Request, unknown> {
       case "register":
         return {
           op: "register",
-          instance: yield* Schema.decodeUnknownEffect(Schema.fromJsonString(TerminalInstance))(
+          instance: yield* Schema.decodeUnknownEffect(Schema.fromJsonString(RegisteredInstance))(
             yield* readFile(id, "utf8")
           )
         }
@@ -101,7 +102,7 @@ function startServer(port: number) {
         process.off("SIGINT", close).off("SIGTERM", close)
       })
     })
-  }).pipe(Effect.provide(Layer.provideMerge(IdentityLive, RexLive)))
+  }).pipe(Effect.provide(Layer.merge(CodexDaemonLive, Layer.provideMerge(IdentityLive, RexLive))))
 }
 Effect.runFork(
   Effect.scoped(main(process.argv.slice(argumentOffset))).pipe(

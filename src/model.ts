@@ -48,8 +48,11 @@ export const DaemonThread = Schema.Struct({
   threadId: Schema.String.check(Schema.isPattern(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u))
 })
 export type DaemonThread = typeof DaemonThread.Type
-export const RegisteredInstance = TerminalInstance
+export const RegisteredInstance = Schema.Union([TerminalInstance, DaemonThread])
 export type RegisteredInstance = typeof RegisteredInstance.Type
+export function isDaemonThread(instance: RegisteredInstance): instance is DaemonThread {
+  return "daemon" in instance
+}
 export const Attribution = Schema.Struct({
   sessionId: Schema.String,
   transcriptPath: Schema.String,
@@ -71,7 +74,7 @@ export interface Binding {
 export interface SourceState {
   readonly attribution: Attribution | undefined
   readonly registration: string
-  readonly instance: TerminalInstance
+  readonly instance: RegisteredInstance
   readonly activity: number
   readonly generation: number
   readonly binding: Binding | undefined
@@ -80,5 +83,5 @@ export interface SourceState {
   readonly result: DeliveryResult
 }
 export function occupantKey(instance: RegisteredInstance): string {
-  return instance.address.blockId
+  return isDaemonThread(instance) ? instance.threadId : instance.address.blockId
 }
