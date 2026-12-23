@@ -1,5 +1,5 @@
 {
-  "codexVersion": "0.179.0",
+  "codexVersion": "0.180.0",
   "mode": "native",
   "passed": [
     "two workers enroll themselves from their own threads",

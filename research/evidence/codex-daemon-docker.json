@@ -17,8 +17,7 @@
   ],
   "simultaneousTurnEnds": [
     {
-      "result": "Failed",
-      "message": "Target already has a writer"
+      "result": "HandedOff"
     },
     {
       "result": "HandedOff"
