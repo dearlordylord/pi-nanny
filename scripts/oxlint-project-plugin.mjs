@@ -177,10 +177,10 @@ const requireCanonicalEffectSchemaImport = {
         }
         if (
           specifier.type === "ImportSpecifier" &&
-          isIdentifier(specifier.imported, "Schema") &&
-          !isIdentifier(specifier.local, "Schema")
+          ["Effect", "Schema"].includes(specifier.imported.name) &&
+          !isIdentifier(specifier.local, specifier.imported.name)
         ) {
-          reportRestricted(context, specifier, "Do not alias Schema imports from Effect.")
+          reportRestricted(context, specifier, "Do not alias Effect or Schema namespace imports.")
         }
       }
     }
@@ -214,6 +214,30 @@ const effectOnly = {
       Identifier: (node) => {
         if (node.name === "Promise" || node.name === "PromiseLike")
           reject(node, "Authored Promise APIs are prohibited.")
+        if (["Effect", "Schema", "globalThis"].includes(node.name)) {
+          const parent = node.parent
+          if (parent.type === "ImportSpecifier" || parent.type === "TSQualifiedName") return
+          if (parent.type === "MemberExpression" && parent.object === node) return
+          reject(node, "Namespace value escapes are prohibited; access Effect and Schema directly.")
+        }
+      },
+      ImportDeclaration: (node) => {
+        if (["effect/Effect", "effect/Schema"].includes(node.source.value))
+          reject(node, "Import the canonical Effect and Schema namespaces from effect.")
+      },
+      ExportSpecifier: (node) => {
+        const name = node.local.name ?? node.local.value
+        if (
+          [
+            "runPromise",
+            "runPromiseExit",
+            "decodeUnknownSync",
+            "decodeSync",
+            "encodeSync",
+            "encodeUnknownSync"
+          ].includes(name)
+        )
+          reject(node, "Restricted Effect API re-exports are prohibited.")
       },
       ImportSpecifier: (node) => {
         const name = node.imported.name ?? node.imported.value
@@ -245,9 +269,15 @@ const effectOnly = {
           reject(node, "Restricted Effect API destructuring is prohibited.")
       },
       MemberExpression: (node) => {
-        if (node.computed && node.property.type !== "Literal" && ["Effect", "Schema"].includes(node.object.name))
+        if (
+          node.computed &&
+          node.property.type !== "Literal" &&
+          ["Effect", "Schema", "globalThis"].includes(node.object.name)
+        )
           reject(node, "Dynamic Effect namespace access is prohibited.")
         const name = memberName(node)
+        if (["Promise", "PromiseLike"].includes(name) && ["globalThis", "window", "self"].includes(node.object.name))
+          reject(node, "Authored Promise APIs are prohibited.")
         if (["runPromise", "runPromiseExit"].includes(name)) {
           if (context.filename.endsWith("/src/pi-sdk.ts") && name === "runPromise") return
           reject(node, "Promise runners are restricted to the exact Pi SDK bridge.")
@@ -266,7 +296,7 @@ const effectOnly = {
       ClassDeclaration: (node) => {
         const base = node.superClass
         const text = base === null ? "" : context.sourceCode.getText(base)
-        if (!/^(?:Context\.Service|Data\.TaggedError)\b/u.test(text))
+        if (!/^(?:Context\.Service|Data\.TaggedError)\s*(?:<|\()/u.test(text) || node.body.body.length !== 0)
           reject(node, "Business classes are prohibited; use Effect services and explicit state.")
       }
     }

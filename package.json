@@ -35,7 +35,7 @@
     "probe:cost": "tsx research/probes/startup-cost.ts",
     "test": "node scripts/test-offline.mjs",
     "build": "tsc -p tsconfig.build.json",
-    "test:restrictions": "node scripts/test-restrictions.mjs"
+    "test:restrictions": "node scripts/check-pi-sdk.mjs && node scripts/test-restrictions.mjs"
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "0.85.1",

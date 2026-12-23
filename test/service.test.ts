@@ -41,6 +41,7 @@ effectTest(
     yield* service.register(instance)
     assert.equal(watchers.length, 2)
     watchers[0]?.lost()
+    yield* Effect.yieldNow
     assert.notEqual((yield* service.controller.status("source")).registration, before)
     yield* service.close()
   })
@@ -166,6 +167,7 @@ effectTest(
     yield* assertFailure(service.controller.status("source"), /Unknown registration/)
     yield* assertFailure(service.controller.attach("alias", "alias"), /self/i)
     watchers[0]?.lost()
+    yield* Effect.yieldNow
     assert.equal((yield* service.controller.status("alias")).instance.id, "alias")
     yield* service.close()
     assert.equal(watchers[1]?.closed, true)

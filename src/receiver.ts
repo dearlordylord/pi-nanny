@@ -1,3 +1,4 @@
+import { Data, Effect } from "effect"
 export type Kind = "codex" | "claude"
 function knownFooter(line: string, kind: Kind): boolean {
   return kind === "codex"
@@ -24,7 +25,9 @@ export function emptyComposer(screen: string, kind: Kind): boolean {
 }
 const pasteStart = "\u001b[200~"
 const pasteEnd = "\u001b[201~"
-export function bracketedPaste(data: string): string {
-  if (data.includes(pasteEnd)) throw new Error("Notification contains a bracketed-paste terminator")
-  return `${pasteStart}${data}${pasteEnd}`
+export class ReceiverError extends Data.TaggedError("ReceiverError")<{ readonly message: string }> {}
+export function bracketedPaste(data: string): Effect.Effect<string, ReceiverError> {
+  return data.includes(pasteEnd)
+    ? Effect.fail(new ReceiverError({ message: "Notification contains a bracketed-paste terminator" }))
+    : Effect.succeed(`${pasteStart}${data}${pasteEnd}`)
 }

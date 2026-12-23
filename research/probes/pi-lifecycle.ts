@@ -11,10 +11,12 @@ import {
   createAgentSession
 } from "@earendil-works/pi-coding-agent"
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent"
-import { Console, Effect } from "effect"
+import { Data, Console, Effect } from "effect"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+
+class LifecycleError extends Data.TaggedError("LifecycleError")<{ readonly message: string }> {}
 
 const jsonIndent = 2
 const lastElementIndex = -1
@@ -60,7 +62,9 @@ function qualifyLifecycle(result: { events: string[]; idle: boolean; requests: n
     !idle
   )
     return Effect.fail(
-      new Error(`Unexpected lifecycle for ${scenario}: ${JSON.stringify({ events, requests, settled })}`)
+      new LifecycleError({
+        message: `Unexpected lifecycle for ${scenario}: ${JSON.stringify({ events, requests, settled })}`
+      })
     )
   return Effect.succeed({ ...result, settled })
 }
@@ -168,7 +172,8 @@ function observe(scenario: Scenario, root: string) {
       }
     })
     const model = modelRuntime.getModel(providerId, modelId)
-    if (model === undefined) return yield* Effect.fail(new Error("Fixture provider did not register"))
+    if (model === undefined)
+      return yield* Effect.fail(new LifecycleError({ message: "Fixture provider did not register" }))
     const { session } = yield* Effect.tryPromise(() =>
       createAgentSession({
         agentDir: root,
@@ -191,7 +196,9 @@ function observe(scenario: Scenario, root: string) {
       yield* Effect.tryPromise(() => session.prompt("/nanny attach target"))
       yield* Effect.tryPromise(() => session.prompt("offline lifecycle probe"))
       if (notifications.length !== 1)
-        return yield* Effect.fail(new Error(`Product extension sent ${notifications.length} notifications`))
+        return yield* Effect.fail(
+          new LifecycleError({ message: `Product extension sent ${notifications.length} notifications` })
+        )
       yield* Effect.tryPromise(() => session.prompt("/nanny detach"))
       return yield* qualifyLifecycle({ events, idle: session.isIdle, requests, scenario })
     }).pipe(Effect.ensuring(Effect.sync(() => session.dispose())))

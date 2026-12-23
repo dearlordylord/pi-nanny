@@ -90,6 +90,8 @@ function startWatch(
   })
   child.on("error", failed)
   child.on("exit", failed)
+  lines.on("error", failed)
+  child.stdout.on("error", failed)
   Effect.runSync(Ref.update(watchers, (all) => [...all, close]))
   return close
 }

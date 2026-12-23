@@ -1,8 +1,10 @@
 import { createServer, request as httpRequest } from "node:http"
 import type { IncomingMessage } from "node:http"
-import { Data, Effect, Schema } from "effect"
+import { Cause, Config, Data, Effect, Schema } from "effect"
 import { Attribution, InstanceId, RegisteredInstance, VerifiedProcessIdentity } from "./model.js"
 import type { Service } from "./service.js"
+const successStatus = 200
+const serverFailureStatus = 500
 const maxBodyBytes = 16384
 const requestTimeout = 10000
 const Outcome = Schema.Literals(["completed", "failed", "interrupted", "unknown"])
@@ -36,22 +38,29 @@ const Request = Schema.Union([
   })
 ])
 export type Request = typeof Request.Type
-export class HttpError extends Data.TaggedError("HttpError")<{ readonly message: string }> {}
+export class HttpError extends Data.TaggedError("HttpError")<{ readonly message: string; readonly cause?: unknown }> {}
 function body(request: IncomingMessage) {
   return Effect.callback<string, HttpError>((resume) => {
     const chunks: Buffer[] = []
-    request.on("data", (chunk: Buffer) => {
-      chunks.push(chunk)
-      if (chunks.reduce((n, part) => n + part.length, 0) > maxBodyBytes) {
+    const data = (chunk: Buffer) => {
+      if (chunks.reduce((n, part) => n + part.length, chunk.length) > maxBodyBytes) {
         resume(Effect.fail(new HttpError({ message: "Request too large" })))
         request.destroy()
-      }
+      } else chunks.push(chunk)
+    }
+    const end = () => resume(Effect.succeed(Buffer.concat(chunks).toString("utf8")))
+    const error = (cause: Error) => resume(Effect.fail(new HttpError({ message: String(cause) })))
+    const aborted = () => resume(Effect.fail(new HttpError({ message: "Request aborted" })))
+    const closed = () => {
+      if (!request.complete) aborted()
+    }
+    request.on("data", data).once("end", end).once("error", error).once("aborted", aborted).once("close", closed)
+    return Effect.sync(() => {
+      request.off("data", data).off("end", end).off("error", error).off("aborted", aborted).off("close", closed)
     })
-    request.once("end", () => resume(Effect.succeed(Buffer.concat(chunks).toString("utf8"))))
-    request.once("error", (error) => resume(Effect.fail(new HttpError({ message: String(error) }))))
   }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(Request))))
 }
-function dispatch(service: Service, request: Request) {
+function validateRegistration(service: Service, request: Request) {
   return Effect.gen(function* () {
     if (
       "registration" in request &&
@@ -59,6 +68,11 @@ function dispatch(service: Service, request: Request) {
       (yield* service.controller.status(request.id)).registration !== request.registration
     )
       return yield* Effect.fail(new HttpError({ message: "Stale controller registration" }))
+  })
+}
+function dispatch(service: Service, request: Request) {
+  return Effect.gen(function* () {
+    yield* validateRegistration(service, request)
     switch (request.op) {
       case "register":
         yield* service.register(request.instance)
@@ -93,9 +107,19 @@ export function serve(port: number, service: Service) {
       }).pipe(
         Effect.catch((error) =>
           Effect.sync(() => {
+            if (response.destroyed || response.writableEnded) return
             response.statusCode = 400
             response.end(JSON.stringify({ error: String(error) }))
           })
+        ),
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.sync(() => {
+                if (response.destroyed || response.writableEnded) return
+                response.statusCode = serverFailureStatus
+                response.end(JSON.stringify({ error: "Controller failed" }))
+              })
         )
       )
       Effect.runFork(Effect.forkIn(handle, scope))
@@ -116,10 +140,12 @@ export function serve(port: number, service: Service) {
     return server
   })
 }
-export function client(request: Request, endpoint = process.env.NANNY_URL ?? "http://127.0.0.1:7391") {
+export function client(request: Request, endpoint?: string): Effect.Effect<string, HttpError> {
   return Effect.gen(function* () {
+    const controllerUrl =
+      endpoint ?? (yield* Config.String("NANNY_URL").pipe(Config.withDefault("http://127.0.0.1:7391")))
     const url = yield* Effect.try({
-      try: () => new URL(endpoint),
+      try: () => new URL(controllerUrl),
       catch: (error) => new HttpError({ message: String(error) })
     })
     if (!["127.0.0.1", "localhost", "host.docker.internal"].includes(url.hostname) || url.protocol !== "http:")
@@ -133,7 +159,11 @@ export function client(request: Request, endpoint = process.env.NANNY_URL ?? "ht
           response.on("data", (chunk: Buffer) => chunks.push(chunk))
           response.once("end", () => {
             const text = Buffer.concat(chunks).toString("utf8")
-            resume(response.statusCode === 200 ? Effect.succeed(text) : Effect.fail(new HttpError({ message: text })))
+            resume(
+              response.statusCode === successStatus
+                ? Effect.succeed(text)
+                : Effect.fail(new HttpError({ message: text }))
+            )
           })
           response.once("error", (error) => resume(Effect.fail(new HttpError({ message: String(error) }))))
         }
@@ -146,5 +176,9 @@ export function client(request: Request, endpoint = process.env.NANNY_URL ?? "ht
       outgoing.end(JSON.stringify(request))
       return Effect.sync(() => outgoing.destroy())
     })
-  })
+  }).pipe(
+    Effect.mapError((cause) =>
+      cause instanceof HttpError ? cause : new HttpError({ message: "Cannot read controller configuration", cause })
+    )
+  )
 }

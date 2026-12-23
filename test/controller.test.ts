@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { Deferred, Effect, Fiber, Ref, Result } from "effect"
 import { effectTest } from "./effect-test.js"
-import { makeController } from "../src/controller.js"
+import { DeliveryError, makeController } from "../src/controller.js"
 import type { ControllerPort } from "../src/controller.js"
 import type { RegisteredInstance } from "../src/model.js"
 function instance(id: string, kind: RegisteredInstance["kind"] = "codex"): RegisteredInstance {
@@ -70,7 +70,9 @@ effectTest(
 effectTest(
   "busy receiver refuses before paste",
   Effect.gen(function* () {
-    const { controller, writes } = yield* setup(() => Effect.fail("busy"))
+    const { controller, writes } = yield* setup(() =>
+      Effect.fail(new DeliveryError({ operation: "ready", cause: "busy" }))
+    )
     yield* controller.event("source", { type: "stop", outcome: "completed" })
     yield* controller.confirm("source", "codex", "completed")
     assert.equal((yield* controller.status("source")).result._tag, "Failed")
@@ -83,7 +85,7 @@ for (const stage of ["paste", "enter"]) {
       `${change} during ${stage} retains Unknown`,
       Effect.gen(function* () {
         const atWrite = yield* Deferred.make<void>()
-        const release = yield* Deferred.make<void, string>()
+        const release = yield* Deferred.make<void, DeliveryError>()
         const pastes = yield* Ref.make(0)
         const blocked = Effect.andThen(Deferred.succeed(atWrite, undefined), Deferred.await(release))
         const controller = yield* makeController({
@@ -104,7 +106,7 @@ for (const stage of ["paste", "enter"]) {
         yield* Deferred.await(atWrite)
         if (change === "resume") yield* controller.event("source", { type: "start" })
         else yield* controller.detach("source")
-        yield* Deferred.fail(release, "lost receipt")
+        yield* Deferred.fail(release, new DeliveryError({ operation: stage, cause: "lost receipt" }))
         yield* Fiber.join(delivery)
         assert.equal((yield* controller.status("source")).lastAttempt?.result._tag, "Unknown")
         yield* controller.confirm("source", "codex", "completed")
@@ -171,6 +173,65 @@ for (const id of ["constructor", "toString", "__proto__"]) {
       assert.equal((yield* controller.status(id)).binding?.target.id, "target")
       yield* controller.remove(id)
       assert.equal(Result.isFailure(yield* Effect.result(controller.status(id))), true)
+    })
+  )
+}
+
+effectTest(
+  "a delayed Pi settlement cannot consume a later unconfirmed stop",
+  Effect.gen(function* () {
+    const writes = yield* Ref.make<readonly string[]>([])
+    const controller = yield* makeController({
+      verify: () => Effect.void,
+      ready: () => Effect.void,
+      paste: (_target, text) => Ref.update(writes, (values) => [...values, text]),
+      enter: () => Ref.update(writes, (values) => [...values, "enter"])
+    })
+    yield* controller.register(instance("source", "pi"))
+    yield* controller.register(instance("target", "codex"))
+    yield* controller.attach("source", "target")
+    yield* controller.event("source", { type: "settled", outcome: "completed" })
+    yield* controller.event("source", { type: "start" })
+    yield* controller.event("source", { type: "stop", outcome: "failed" })
+    yield* Effect.yieldNow
+    assert.deepEqual(yield* Ref.get(writes), [])
+    assert.equal((yield* controller.status("source")).candidate?.outcome, "failed")
+  })
+)
+
+for (const stage of ["ready", "paste", "enter"]) {
+  effectTest(
+    `interruption during ${stage} records the attempt and releases the writer`,
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>()
+      const first = yield* Ref.make(true)
+      const pause = Effect.gen(function* () {
+        if (yield* Ref.getAndSet(first, false)) {
+          yield* Deferred.succeed(entered, undefined)
+          return yield* Effect.never
+        }
+      })
+      const controller = yield* makeController({
+        verify: () => Effect.void,
+        ready: () => (stage === "ready" ? pause : Effect.void),
+        paste: () => (stage === "paste" ? pause : Effect.void),
+        enter: () => (stage === "enter" ? pause : Effect.void)
+      })
+      yield* controller.register(instance("source"))
+      yield* controller.register(instance("second"))
+      yield* controller.register(instance("target", "claude"))
+      yield* controller.attach("source", "target")
+      yield* controller.attach("second", "target")
+      yield* controller.event("source", { type: "stop", outcome: "completed" })
+      const delivery = yield* Effect.forkScoped(controller.confirm("source", "codex", "completed"))
+      yield* Deferred.await(entered)
+      yield* Fiber.interrupt(delivery)
+      const state = yield* controller.status("source")
+      assert.equal(state.lastAttempt?.result._tag, stage === "ready" ? "Failed" : "Unknown")
+      assert.equal(state.candidate, undefined)
+      yield* controller.event("second", { type: "stop", outcome: "completed" })
+      yield* controller.confirm("second", "codex", "completed")
+      assert.equal((yield* controller.status("second")).result._tag, "HandedOff")
     })
   )
 }

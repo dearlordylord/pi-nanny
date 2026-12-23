@@ -1,7 +1,9 @@
-import { Clock, Console, Effect, Schema } from "effect"
+import { Data, Clock, Console, Effect, Schema } from "effect"
 import { command } from "../../src/transport.js"
 import { writeFile } from "node:fs/promises"
 import { cpus, loadavg } from "node:os"
+
+class CostProbeError extends Data.TaggedError("CostProbeError")<{ readonly message: string }> {}
 
 const jsonIndent = 2
 const argumentOffset = 2
@@ -49,7 +51,7 @@ const program = Effect.gen(function* () {
       const after = yield* Clock.currentTimeNanos
       if (candidate.expected === undefined) yield* decodeStatus(stdout)
       else if (stdout !== candidate.expected)
-        return yield* Effect.fail(new Error(`Work did not complete for ${candidate.name}`))
+        return yield* Effect.fail(new CostProbeError({ message: `Work did not complete for ${candidate.name}` }))
       samples.push({ milliseconds: Number(after - before) / nanosPerMillisecond, name: candidate.name, repetition })
     }
   }

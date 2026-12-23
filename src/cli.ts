@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 import { runtimeHook } from "./enrollment.js"
 import { readFile as readFileCallback } from "node:fs"
-import { Effect, Layer, Schema } from "effect"
+import { Data, Effect, Layer, Schema } from "effect"
 import { IdentityLive } from "./identity.js"
 import { RexLive } from "./rex.js"
 import { makeService } from "./service.js"
 import { client, serve } from "./http.js"
 import type { Request } from "./http.js"
 import { RegisteredInstance } from "./model.js"
+class CliError extends Data.TaggedError("CliError")<{ readonly message: string }> {}
+
 const maximumPort = 65535
 const argumentOffset = 2
 const readFile = (path: string, _encoding: string) =>
@@ -18,7 +20,8 @@ function hook(id: string, args: readonly string[]): Effect.Effect<Request, unkno
   return Effect.gen(function* () {
     const type = args[2]
     if (type === "start" || type === "working") return { op: "hook" as const, id, event: { type } }
-    if (type !== "stop" && type !== "settled") return yield* Effect.fail(new Error("Unknown hook event"))
+    if (type !== "stop" && type !== "settled")
+      return yield* Effect.fail(new CliError({ message: "Unknown hook event" }))
     const outcome = yield* Schema.decodeUnknownEffect(
       Schema.Literals(["completed", "failed", "interrupted", "unknown"])
     )(args[3])
@@ -28,7 +31,8 @@ function hook(id: string, args: readonly string[]): Effect.Effect<Request, unkno
 function request(args: readonly string[]): Effect.Effect<Request, unknown> {
   return Effect.gen(function* () {
     const [operation, id, target] = args
-    if (id === undefined) return yield* Effect.fail(new Error("Provide explicit registration ID or file"))
+    if (id === undefined)
+      return yield* Effect.fail(new CliError({ message: "Provide explicit registration ID or file" }))
     switch (operation) {
       case "register":
         return {
@@ -38,7 +42,7 @@ function request(args: readonly string[]): Effect.Effect<Request, unknown> {
           )
         }
       case "attach":
-        if (target === undefined) return yield* Effect.fail(new Error("Provide target registration ID"))
+        if (target === undefined) return yield* Effect.fail(new CliError({ message: "Provide target registration ID" }))
         return { op: "attach", id, target }
 
       case "hook":
@@ -62,22 +66,25 @@ function main(args: readonly string[]) {
     }
     if (args[0] !== "serve") {
       const response = yield* client(yield* request(args))
-      yield* printResponse(args[0], response)
+      yield* printResponse(args[0], response, (value) => {
+        process.stdout.write(value)
+      })
       return
     }
     const port = Number(args[1] ?? "7391")
-    if (!Number.isInteger(port) || port < 1 || port > maximumPort) return yield* Effect.fail(new Error("Invalid port"))
+    if (!Number.isInteger(port) || port < 1 || port > maximumPort)
+      return yield* Effect.fail(new CliError({ message: "Invalid port" }))
     yield* startServer(port)
   })
 }
-function printResponse(operation: string | undefined, response: string) {
+function printResponse(operation: string | undefined, response: string, write: (value: string) => void) {
   return Effect.gen(function* () {
     const result =
       operation === "capture"
         ? (yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({ result: Schema.String })))(response))
             .result
         : response
-    process.stdout.write(result)
+    write(result)
   })
 }
 function startServer(port: number) {

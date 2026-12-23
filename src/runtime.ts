@@ -1,8 +1,11 @@
-import { Effect, Schema, Option } from "effect"
+import { Data, Effect, Schema, Option } from "effect"
 import type { ControllerPort } from "./controller.js"
+import { DeliveryError } from "./controller.js"
 import type { RegisteredInstance } from "./model.js"
 import { bracketedPaste, emptyComposer } from "./receiver.js"
 import type { RexApi } from "./rex.js"
+class RuntimeError extends Data.TaggedError("RuntimeError")<{ readonly message: string }> {}
+
 const Record = Schema.Struct({
   id: Schema.optional(Schema.String),
   state: Schema.String,
@@ -28,25 +31,39 @@ export const statusRecords = Effect.fn("statusRecords")(function* (instance: Reg
     rootRecord(instance, row)
   )
 })
-export function receiverPort(rex: RexApi, verify: ControllerPort["verify"]): ControllerPort {
+const delivery = <A, E>(operation: string, effect: Effect.Effect<A, E>) =>
+  effect.pipe(Effect.mapError((cause) => new DeliveryError({ operation, cause })))
+export function receiverPort<E>(
+  rex: RexApi,
+  verify: (instance: RegisteredInstance) => Effect.Effect<void, E>
+): ControllerPort {
   return {
-    verify,
-    ready: Effect.fn("receiver.ready")(function* (instance) {
-      if (instance.kind === "pi") return yield* Effect.fail(new Error("Pi is not a receiver"))
-      const records = yield* statusRecords(instance, rex)
-      if (records.length !== 1 || !["done", "idle"].includes(records[0]?.state ?? ""))
-        return yield* Effect.fail(new Error("Receiver is busy or has no qualified root status"))
-      const screen = yield* rex.request(instance.address, { type: "capture" })
-      if (!emptyComposer(screen, instance.kind))
-        return yield* Effect.fail(new Error("Receiver has a draft or unsupported composer"))
-    }),
-    paste: Effect.fn("receiver.paste")(function* (instance, text) {
-      const data = yield* bracketedPaste(text)
-      const raw = yield* rex.request(instance.address, { type: "paste", data })
-      const receipt = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Receipt))(raw)
-      if (receipt.bytes_written !== Buffer.byteLength(data)) return yield* Effect.fail(new Error("Incomplete paste"))
-    }),
-    enter: (instance) => rex.request(instance.address, { type: "enter" }).pipe(Effect.asVoid)
+    verify: (instance) => delivery("verify", verify(instance)),
+    ready: (instance) =>
+      delivery(
+        "ready",
+        Effect.gen(function* () {
+          if (instance.kind === "pi") return yield* Effect.fail(new RuntimeError({ message: "Pi is not a receiver" }))
+          const records = yield* statusRecords(instance, rex)
+          if (records.length !== 1 || !["done", "idle"].includes(records[0]?.state ?? ""))
+            return yield* Effect.fail(new RuntimeError({ message: "Receiver is busy or has no qualified root status" }))
+          const screen = yield* rex.request(instance.address, { type: "capture" })
+          if (!emptyComposer(screen, instance.kind))
+            return yield* Effect.fail(new RuntimeError({ message: "Receiver has a draft or unsupported composer" }))
+        })
+      ),
+    paste: (instance, text) =>
+      delivery(
+        "paste",
+        Effect.gen(function* () {
+          const data = yield* bracketedPaste(text)
+          const raw = yield* rex.request(instance.address, { type: "paste", data })
+          const receipt = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Receipt))(raw)
+          if (receipt.bytes_written !== Buffer.byteLength(data))
+            return yield* Effect.fail(new RuntimeError({ message: "Incomplete paste" }))
+        })
+      ),
+    enter: (instance) => delivery("enter", rex.request(instance.address, { type: "enter" }).pipe(Effect.asVoid))
   }
 }
 const Event = Schema.Struct({
@@ -66,17 +83,24 @@ export function normalizeEvent(raw: unknown, instance: RegisteredInstance): Term
   const envelope = decoded.value.payload.event
   const event = envelope.payload
   if (envelope.type !== "block_event" || event.block_id !== instance.address.blockId) return
-  if (event.name === "program_status_removed") {
-    const removed = Schema.decodeUnknownOption(Removed)(event.payload)
-    if (Option.isSome(removed) && removed.value.ids.includes("")) return { type: "invalidate" }
+  return normalizePayload(event.name, event.payload, instance)
+}
+function normalizePayload(name: string, payload: unknown, instance: RegisteredInstance): TerminalEvent | undefined {
+  if (name === "program_status_removed") {
+    const removed = Schema.decodeUnknownOption(Removed)(payload)
+    return Option.isSome(removed) && removed.value.ids.includes("") ? { type: "invalidate" } : undefined
   }
-  if (event.name !== "program_status_changed") return
-  const decodedChange = Schema.decodeUnknownOption(Changed)(event.payload)
+  if (name !== "program_status_changed") return
+  const decodedChange = Schema.decodeUnknownOption(Changed)(payload)
   if (Option.isNone(decodedChange)) return
   const changed = decodedChange.value
-  if (changed.id !== "" || !rootRecord(instance, changed.record)) return
+  if (!changedRoot(instance, changed)) return
   return changed.record.state === "working" ? { type: "invalidate" } : { type: "status", record: changed.record }
 }
+function changedRoot(instance: RegisteredInstance, changed: typeof Changed.Type): boolean {
+  return changed.id === "" && rootRecord(instance, changed.record)
+}
+
 export function subscribe(
   instance: RegisteredInstance,
   receive: (event: TerminalEvent) => void,

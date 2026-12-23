@@ -1,72 +1,67 @@
 import assert from "node:assert/strict"
-import { test } from "node:test"
-import { PiConnection } from "../src/extension.js"
+import { Deferred, Effect, Fiber, Ref } from "effect"
+import { makePiConnection } from "../src/extension.js"
 import type { PiController } from "../src/extension.js"
+import { effectTest } from "./effect-test.js"
 function controller(): PiController {
-  return { attach: async () => {}, detach: async () => {}, event: async () => {}, status: async () => "fixture" }
+  return {
+    attach: () => Effect.void,
+    detach: () => Effect.void,
+    event: () => Effect.void,
+    status: () => Effect.succeed("fixture")
+  }
 }
-void test("late Pi connection cannot resurrect a shutdown session", async () => {
-  const connection = new PiConnection()
-  let release = () => {}
-  const waiting = new Promise<void>((resolve) => {
-    release = resolve
+effectTest(
+  "late Pi connection cannot resurrect a shutdown session",
+  Effect.gen(function* () {
+    const connection = yield* makePiConnection()
+    const waiting = yield* Deferred.make<void>()
+    const entered = yield* Deferred.make<void>()
+    const detached = yield* Ref.make(0)
+    const pending = yield* Effect.forkScoped(
+      connection.start(() =>
+        Effect.gen(function* () {
+          yield* Deferred.succeed(entered, undefined)
+          yield* Deferred.await(waiting)
+          return { ...controller(), detach: () => Ref.update(detached, (count) => count + 1) }
+        })
+      )
+    )
+    yield* Deferred.await(entered)
+    yield* connection.clear()
+    yield* Deferred.succeed(waiting, undefined)
+    assert.equal(yield* Fiber.join(pending), false)
+    assert.equal(yield* connection.current, undefined)
+    assert.equal(yield* Ref.get(detached), 1)
   })
-  let entered = () => {}
-  const enteredConnect = new Promise<void>((resolve) => {
-    entered = resolve
+)
+effectTest(
+  "session replacement detaches prior binding and rejects late older connect",
+  Effect.gen(function* () {
+    const connection = yield* makePiConnection()
+    const detached = yield* Ref.make(0)
+    yield* connection.start(() =>
+      Effect.succeed({ ...controller(), detach: () => Ref.update(detached, (count) => count + 1) })
+    )
+    const waiting = yield* Deferred.make<void>()
+    const entered = yield* Deferred.make<void>()
+    const staleDetached = yield* Ref.make(0)
+    const old = yield* Effect.forkScoped(
+      connection.start(() =>
+        Effect.gen(function* () {
+          yield* Deferred.succeed(entered, undefined)
+          yield* Deferred.await(waiting)
+          return { ...controller(), detach: () => Ref.update(staleDetached, (count) => count + 1) }
+        })
+      )
+    )
+    yield* Deferred.await(entered)
+    const newest = controller()
+    assert.equal(yield* connection.start(() => Effect.succeed(newest)), true)
+    yield* Deferred.succeed(waiting, undefined)
+    assert.equal(yield* Fiber.join(old), false)
+    assert.equal(yield* connection.current, newest)
+    assert.equal(yield* Ref.get(staleDetached), 1)
+    assert.equal(yield* Ref.get(detached), 1)
   })
-  let detached = 0
-  const pending = connection.start(async () => {
-    entered()
-    await waiting
-    return {
-      ...controller(),
-      detach: async () => {
-        detached += 1
-      }
-    }
-  })
-  await enteredConnect
-  await connection.clear()
-  release()
-  assert.equal(await pending, false)
-  assert.equal(connection.current, undefined)
-  assert.equal(detached, 1)
-})
-void test("session replacement detaches prior binding and rejects late older connect", async () => {
-  const connection = new PiConnection()
-  let detached = 0
-  await connection.start(async () => ({
-    ...controller(),
-    detach: async () => {
-      detached += 1
-    }
-  }))
-  let release = () => {}
-  const waiting = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  let entered = () => {}
-  const enteredConnect = new Promise<void>((resolve) => {
-    entered = resolve
-  })
-  let staleDetached = 0
-  const old = connection.start(async () => {
-    entered()
-    await waiting
-    return {
-      ...controller(),
-      detach: async () => {
-        staleDetached += 1
-      }
-    }
-  })
-  await enteredConnect
-  const newest = controller()
-  assert.equal(await connection.start(async () => newest), true)
-  release()
-  assert.equal(await old, false)
-  assert.equal(connection.current, newest)
-  assert.equal(staleDetached, 1)
-  assert.equal(detached, 1)
-})
+)

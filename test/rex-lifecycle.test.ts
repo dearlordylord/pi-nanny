@@ -83,3 +83,31 @@ effectTest(
     assert.equal(yield* Ref.get(f.lost), 1)
   })
 )
+effectTest(
+  "Rex stream errors close the watch once without an unhandled error",
+  Effect.gen(function* () {
+    const f = fixture()
+    yield* Effect.scoped(
+      Effect.provide(
+        Effect.gen(function* () {
+          const rex = yield* Rex
+          yield* rex.watch(
+            address,
+            () => {},
+            () => {
+              Effect.runSync(Ref.update(f.lost, (count) => count + 1))
+            }
+          )
+          f.stdout.destroy(new Error("fixture stream failure"))
+          yield* Effect.callback<void>((resume) => {
+            setImmediate(() => resume(Effect.void))
+          })
+          f.events.emit("error")
+          assert.equal(yield* Ref.get(f.lost), 1)
+        }),
+        f.layer
+      )
+    )
+    assert.equal(yield* Ref.get(f.kills), 1)
+  })
+)

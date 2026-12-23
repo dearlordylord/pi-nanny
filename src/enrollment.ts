@@ -1,9 +1,11 @@
 import { readFile as readFileCallback, readlink as readlinkCallback } from "node:fs"
-import { Effect, Schema } from "effect"
+import { Data, Effect, Schema } from "effect"
 import { client } from "./http.js"
 import { AgentKind, InstanceId, RexAddress, RegisteredInstance } from "./model.js"
 import { nativeSnapshot, qualifiedAgent } from "./identity.js"
 import { command } from "./transport.js"
+class EnrollmentError extends Data.TaggedError("EnrollmentError")<{ readonly message: string }> {}
+
 const readFile = (path: string, encoding: "utf8") =>
   Effect.callback<string, Error>((resume) => {
     readFileCallback(path, encoding, (error, value) => resume(error ? Effect.fail(error) : Effect.succeed(value)))
@@ -30,8 +32,8 @@ export const nativeIdentity = Effect.fn("nativeIdentity")(function* (pid: number
   const current = yield* nativeSnapshot(pid)
   return { _tag: "Native" as const, pid, start: current.start, executable: current.executable, tty: current.tty }
 })
-const ancestor = Effect.fn("ancestor")(function* (kind: string) {
-  let pid = process.ppid
+const ancestor = Effect.fn("ancestor")(function* (kind: string, parentPid: number) {
+  let pid = parentPid
   const seen = new Set<number>()
   while (pid > 1 && !seen.has(pid)) {
     seen.add(pid)
@@ -40,7 +42,7 @@ const ancestor = Effect.fn("ancestor")(function* (kind: string) {
     if (qualifiedAgent(kind, executable, args)) return pid
     pid = Number((yield* command("ps", ["-p", String(pid), "-o", "ppid="])).trim())
   }
-  return yield* Effect.fail(new Error("No qualified agent ancestor"))
+  return yield* Effect.fail(new EnrollmentError({ message: "No qualified agent ancestor" }))
 })
 export const runtimeHook = Effect.fn("runtimeHook")(function* (configPath: string, raw: unknown) {
   const config = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Config))(yield* readFile(configPath, "utf8"))
@@ -50,7 +52,7 @@ export const runtimeHook = Effect.fn("runtimeHook")(function* (configPath: strin
     transcriptPath: hook.transcript_path,
     runId: hook.turn_id ?? hook.prompt_id
   }
-  const identity = yield* runtimeIdentity(yield* ancestor(config.kind), config.containerId)
+  const identity = yield* runtimeIdentity(yield* ancestor(config.kind, process.ppid), config.containerId)
   if (hook.hook_event_name === "SessionStart") {
     yield* client({
       op: "register",
@@ -71,7 +73,7 @@ export const runtimeHook = Effect.fn("runtimeHook")(function* (configPath: strin
     })
     return
   }
-  return yield* Effect.fail(new Error("Unsupported runtime hook"))
+  return yield* Effect.fail(new EnrollmentError({ message: "Unsupported runtime hook" }))
 })
 const startTickIndex = 19
 const runtimeIdentity = Effect.fn("runtimeIdentity")(function* (pid: number, containerId: string | undefined) {
@@ -81,7 +83,7 @@ const runtimeIdentity = Effect.fn("runtimeIdentity")(function* (pid: number, con
     .slice(stat.lastIndexOf(")") + 1)
     .trim()
     .split(/\s+/)[startTickIndex]
-  if (start === undefined) return yield* Effect.fail(new Error("Malformed process stat"))
+  if (start === undefined) return yield* Effect.fail(new EnrollmentError({ message: "Malformed process stat" }))
   return {
     _tag: "Docker" as const,
     containerId,
@@ -91,21 +93,23 @@ const runtimeIdentity = Effect.fn("runtimeIdentity")(function* (pid: number, con
     tty: yield* readlink(`/proc/${pid}/fd/0`)
   }
 })
-export interface PiEnrollment {
-  readonly id: string
-  readonly registration: string
-}
+export const PiEnrollment = Schema.Struct({
+  id: InstanceId.pipe(Schema.brand("InstanceId")),
+  registration: Schema.String.check(Schema.isNonEmpty()).pipe(Schema.brand("ControllerRegistration"))
+})
+export type PiEnrollment = typeof PiEnrollment.Type
 const enrollPiInstance = Effect.fn("enrollPiInstance")(function* (
   instance: RegisteredInstance,
   enrollmentRevision: number,
   enrollmentEpoch: string
 ) {
-  if (instance.kind !== "pi") return yield* Effect.fail(new Error("Pi config must select kind pi"))
+  if (instance.kind !== "pi")
+    return yield* Effect.fail(new EnrollmentError({ message: "Pi config must select kind pi" }))
   const response = yield* client({ op: "register", instance: { ...instance, enrollmentRevision, enrollmentEpoch } })
   const registration = (yield* Schema.decodeUnknownEffect(
     Schema.fromJsonString(Schema.Struct({ result: Schema.Struct({ registration: Schema.String }) }))
   )(response)).result.registration
-  return { id: instance.id, registration }
+  return yield* Schema.decodeUnknownEffect(PiEnrollment)({ id: instance.id, registration })
 })
 export const enrollPi = Effect.fn("enrollPi")(function* (
   path: string,
@@ -114,7 +118,7 @@ export const enrollPi = Effect.fn("enrollPi")(function* (
 ) {
   const config = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Config))(yield* readFile(path, "utf8"))
   const identity = yield* runtimeIdentity(process.pid, config.containerId)
-  return enrollPiInstance(
+  return yield* enrollPiInstance(
     { id: config.id, kind: config.kind, address: config.address, identity },
     enrollmentRevision,
     enrollmentEpoch
@@ -129,5 +133,5 @@ export const renewPi = Effect.fn("renewPi")(function* (
   const instance = (yield* Schema.decodeUnknownEffect(
     Schema.fromJsonString(Schema.Struct({ result: Schema.Struct({ instance: RegisteredInstance }) }))
   )(response)).result.instance
-  return enrollPiInstance(instance, enrollmentRevision, enrollmentEpoch)
+  return yield* enrollPiInstance(instance, enrollmentRevision, enrollmentEpoch)
 })

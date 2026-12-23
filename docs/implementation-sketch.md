@@ -2,6 +2,12 @@
 
 One package preserves the Pi TypeScript extension and `/nanny` command, adds a compiled JavaScript CLI, and moves all bindings and delivery decisions into one explicitly started Mac controller. State is ephemeral.
 
+The Controller is an Effect-returning interface built by `makeController`. One `Ref` owns an immutable model. Short state transitions claim delivery and replace snapshots. Rex I/O runs outside state transitions. The Service owns immutable listener metadata in separate references, with stable tokens for watcher callbacks and scoped event fibers. Synchronous Node callbacks use narrow Effect runtime entry points. There are no mutable business classes.
+
+All authored workflows and ports return Effects. Boundary parsing uses effectful Schema decoders, or Option decoders for unrelated event envelopes. Expected failures use tagged errors. `src/pi-sdk.ts` is the only approved conversion from Effect to the Promise required by the Pi SDK. Its entire implementation is checked. Tests and probes adapt external asynchronous APIs into Effects and do not define Promise workflows.
+
+NANNY configuration uses Effect Config. The default provider snapshots environment variables on its first read and treats empty values as missing. Restart the process after changing its environment. An explicit HTTP endpoint overrides NANNY_URL.
+
 The controller owns schema-derived registered instances with explicit Rex addresses, native/Docker identities, one optional binding per source, binding generation, source activity version, pending outcome candidate, delivery result, last bounded attempt result, and target occupancy keyed by stable block ID within the single Mac Rex server. A registration carries a controller epoch/incarnation token. Pi session enrollment has a separate local revision within its module epoch. Every Pi session, including NANNY_INSTANCE reuse, obtains a fresh verified registration and captures the token returned by registration. A stale facade cannot detach or submit against a replacement registration.
 
 `lastAttempt` retains Unknown after bytes may have been written even when a later input or detach has invalidated the binding. Late callbacks never overwrite a newer binding's result. There is no durable history or automatic replay.

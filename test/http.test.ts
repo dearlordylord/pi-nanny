@@ -1,116 +1,161 @@
 import assert from "node:assert/strict"
-import { once } from "node:events"
-import { test } from "node:test"
-import { Effect } from "effect"
-import { PiConnection } from "../src/extension.js"
+import { request as httpRequest } from "node:http"
+import type { IncomingMessage } from "node:http"
+import { Deferred, Effect, Fiber } from "effect"
+import { makePiConnection } from "../src/extension.js"
 import type { PiController } from "../src/extension.js"
 import { renewPi } from "../src/enrollment.js"
-import { client, serve } from "../src/http.js"
+import { client, HttpError, serve } from "../src/http.js"
 import { makeService } from "../src/service.js"
+import type { RegisteredInstance } from "../src/model.js"
 import { rexFixture } from "./rex-fixture.js"
-void test("HTTP rejects arbitrary operations and stale registration mutations", async () => {
-  const fixture = rexFixture()
-  const service = await Effect.runPromise(Effect.provide(makeService, fixture.layer))
-  const server = serve(0, service)
-  await once(server, "listening")
-  const address = server.address()
-  assert.ok(address !== null && typeof address !== "string")
-  const send = (body: unknown) =>
-    fetch(`http://127.0.0.1:${address.port}/nanny`, {
-      method: "POST",
-      body: JSON.stringify(body),
-      headers: { "Content-Type": "application/json" }
+import { effectTest } from "./effect-test.js"
+const instance: RegisteredInstance = {
+  id: "source",
+  kind: "pi",
+  address: { server: "local", sessionId: "session:test", blockId: "block:source" },
+  identity: { _tag: "Native", pid: 1, start: "start", executable: "/node", tty: "tty1" }
+}
+effectTest(
+  "disconnect during a partial body leaves the server available",
+  Effect.gen(function* () {
+    const fixture = rexFixture()
+    const service = yield* Effect.provide(makeService, fixture.layer)
+    const server = yield* serve(0, service)
+    const address = server.address()
+    assert.ok(address !== null && typeof address !== "string")
+    yield* Effect.callback<void, HttpError>((resume) => {
+      const outgoing = httpRequest(`http://127.0.0.1:${address.port}/nanny`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Transfer-Encoding": "chunked" }
+      })
+      const request = (message: IncomingMessage) => {
+        message.once("data", () => outgoing.destroy())
+        message.once("close", () => setImmediate(() => resume(Effect.void)))
+      }
+      server.prependOnceListener("request", request)
+      outgoing.on("error", () => {})
+      outgoing.setTimeout(1000, () => resume(Effect.fail(new HttpError({ message: "Partial request test timed out" }))))
+      outgoing.write('{"op":')
+      return Effect.sync(() => {
+        server.off("request", request)
+        outgoing.destroy()
+      })
     })
-  const instance = {
-    id: "source",
-    kind: "pi",
-    address: { server: "local", sessionId: "session:test", blockId: "block:test" },
-    identity: { _tag: "Native", pid: 1, start: "start", executable: "/node", tty: "tty1" }
-  }
-  try {
-    assert.equal((await send({ op: "rex", method: "write" })).status, 400)
-    assert.equal((await send({ op: "register", instance })).status, 200)
-    const old = service.controller.status("source").registration
-    assert.equal((await send({ op: "register", instance })).status, 200)
-    const current = service.controller.status("source").registration
-    assert.notEqual(current, old)
-    assert.equal((await send({ op: "detach", id: "source", registration: old })).status, 400)
-    assert.equal((await send({ op: "status", id: "source", registration: current })).status, 200)
-    assert.equal((await send({ op: "hook", id: "missing", event: { type: "start" } })).status, 400)
-    assert.equal(fixture.requests.length, 0)
-  } finally {
-    await new Promise<void>((resolve, reject) =>
-      server.close((error) => (error === undefined ? resolve() : reject(error)))
+    assert.equal(yield* send(`http://127.0.0.1:${address.port}`, { op: "register", instance }), 200)
+  })
+)
+function send(endpoint: string, body: unknown) {
+  return Effect.callback<number, Error>((resume) => {
+    const request = httpRequest(
+      new URL("/nanny", endpoint),
+      { method: "POST", headers: { "Content-Type": "application/json" } },
+      (response) => {
+        response.resume()
+        response.once("end", () => resume(Effect.succeed(response.statusCode ?? 0)))
+      }
     )
-  }
-})
-void test("late Pi cleanup uses its enrollment token and preserves the newer binding", async () => {
-  const fixture = rexFixture()
-  const service = await Effect.runPromise(Effect.provide(makeService, fixture.layer))
-  const server = serve(0, service)
-  await once(server, "listening")
-  const address = server.address()
-  assert.ok(address !== null && typeof address !== "string")
-  const previous = process.env.NANNY_URL
-  process.env.NANNY_URL = `http://127.0.0.1:${address.port}`
-  const instance = {
-    id: "source",
-    kind: "pi" as const,
-    address: { server: "local", sessionId: "session:test", blockId: "block:source" },
-    identity: { _tag: "Native" as const, pid: 1, start: "start", executable: "/node", tty: "tty1" }
-  }
-  try {
-    await service.register(instance)
-    await service.register({
+    request.once("error", (error) => resume(Effect.fail(error)))
+    request.end(JSON.stringify(body))
+    return Effect.sync(() => request.destroy())
+  })
+}
+effectTest(
+  "an unexpected controller defect returns a response instead of timing out",
+  Effect.gen(function* () {
+    const fixture = rexFixture()
+    const service = yield* Effect.provide(makeService, fixture.layer)
+    const server = yield* serve(0, { ...service, register: () => Effect.die("fixture controller defect") })
+    const address = server.address()
+    assert.ok(address !== null && typeof address !== "string")
+    const status = yield* send(`http://127.0.0.1:${address.port}`, { op: "register", instance }).pipe(
+      Effect.timeout("1 second")
+    )
+    assert.equal(status, 500)
+  })
+)
+effectTest(
+  "HTTP rejects arbitrary operations and stale registration mutations",
+  Effect.gen(function* () {
+    const fixture = rexFixture()
+    const service = yield* Effect.provide(makeService, fixture.layer)
+    const server = yield* serve(0, service)
+    const address = server.address()
+    assert.ok(address !== null && typeof address !== "string")
+    const endpoint = `http://127.0.0.1:${address.port}`
+    assert.equal(yield* send(endpoint, { op: "rex", method: "write" }), 400)
+    assert.equal(yield* send(endpoint, { op: "register", instance }), 200)
+    const old = (yield* service.controller.status("source")).registration
+    assert.equal(yield* send(endpoint, { op: "register", instance }), 200)
+    const current = (yield* service.controller.status("source")).registration
+    assert.notEqual(current, old)
+    assert.equal(yield* send(endpoint, { op: "detach", id: "source", registration: old }), 400)
+    assert.equal(yield* send(endpoint, { op: "status", id: "source", registration: current }), 200)
+    assert.equal(yield* send(endpoint, { op: "hook", id: "missing", event: { type: "start" } }), 400)
+    assert.equal(fixture.requests.length, 0)
+  })
+)
+effectTest(
+  "late Pi cleanup uses its enrollment token and preserves the newer binding",
+  Effect.gen(function* () {
+    const fixture = rexFixture()
+    const service = yield* Effect.provide(makeService, fixture.layer)
+    const server = yield* serve(0, service)
+    const address = server.address()
+    assert.ok(address !== null && typeof address !== "string")
+    const endpoint = `http://127.0.0.1:${address.port}`
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        const previous = process.env.NANNY_URL
+        process.env.NANNY_URL = endpoint
+        return previous
+      }),
+      (previous) =>
+        Effect.sync(() => {
+          if (previous === undefined) delete process.env.NANNY_URL
+          else process.env.NANNY_URL = previous
+        })
+    )
+    yield* service.register(instance)
+    yield* service.register({
       ...instance,
       id: "target",
       kind: "codex",
       address: { ...instance.address, blockId: "block:target" }
     })
-    const connection = new PiConnection()
-    let release = () => {}
-    const delayed = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    let entered = () => {}
-    const started = new Promise<void>((resolve) => {
-      entered = resolve
-    })
+    const connection = yield* makePiConnection()
+    const delayed = yield* Deferred.make<void>()
+    const started = yield* Deferred.make<void>()
     const facade = (registration: string): PiController => ({
-      attach: async (target) => {
-        await client({ op: "attach", id: "source", target, registration })
-      },
-      detach: async () => {
-        await client({ op: "detach", id: "source", registration })
-      },
-      event: async () => {},
-      status: async () => "fixture"
+      attach: (target) => client({ op: "attach", id: "source", target, registration }, endpoint).pipe(Effect.asVoid),
+      detach: () => client({ op: "detach", id: "source", registration }, endpoint).pipe(Effect.asVoid),
+      event: () => Effect.void,
+      status: () => Effect.succeed("fixture")
     })
-    const old = connection.start(async (version) => {
-      const enrollment = await renewPi("source", version, "test-epoch")
-      entered()
-      await delayed
-      return facade(enrollment.registration)
-    })
-    await started
+    const old = yield* Effect.forkScoped(
+      connection.start((version) =>
+        Effect.gen(function* () {
+          const enrollment = yield* renewPi("source", version, "test-epoch")
+          yield* Deferred.succeed(started, undefined)
+          yield* Deferred.await(delayed)
+          return facade(enrollment.registration)
+        })
+      )
+    )
+    yield* Deferred.await(started)
     assert.equal(
-      await connection.start(async (version) => {
-        const enrollment = await renewPi("source", version, "test-epoch")
-        return facade(enrollment.registration)
-      }),
+      yield* connection.start((version) =>
+        renewPi("source", version, "test-epoch").pipe(Effect.map((enrollment) => facade(enrollment.registration)))
+      ),
       true
     )
-    await connection.current?.attach("target")
-    release()
-    assert.equal(await old, false)
-    assert.equal(service.controller.status("source").binding?.target.id, "target")
-    await connection.clear()
-    assert.equal(service.controller.status("source").binding, undefined)
-  } finally {
-    if (previous === undefined) delete process.env.NANNY_URL
-    else process.env.NANNY_URL = previous
-    await new Promise<void>((resolve, reject) =>
-      server.close((error) => (error === undefined ? resolve() : reject(error)))
-    )
-  }
-})
+    const owner = yield* connection.current
+    assert.ok(owner !== undefined)
+    yield* owner.attach("target")
+    yield* Deferred.succeed(delayed, undefined)
+    assert.equal(yield* Fiber.join(old), false)
+    assert.equal((yield* service.controller.status("source")).binding?.target.id, "target")
+    yield* connection.clear()
+    assert.equal((yield* service.controller.status("source")).binding, undefined)
+  })
+)

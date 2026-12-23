@@ -1,4 +1,4 @@
-import { Data, Effect, Ref } from "effect"
+import { Cause, Data, Effect, Ref } from "effect"
 import type {
   AgentKind,
   Attribution,
@@ -11,11 +11,15 @@ import type {
 } from "./model.js"
 import { paneKey } from "./model.js"
 export class ControllerError extends Data.TaggedError("ControllerError")<{ readonly message: string }> {}
+export class DeliveryError extends Data.TaggedError("DeliveryError")<{
+  readonly operation: string
+  readonly cause: unknown
+}> {}
 export interface ControllerPort {
-  readonly verify: (instance: RegisteredInstance) => Effect.Effect<void, unknown>
-  readonly ready: (instance: RegisteredInstance) => Effect.Effect<void, unknown>
-  readonly paste: (instance: RegisteredInstance, text: string) => Effect.Effect<void, unknown>
-  readonly enter: (instance: RegisteredInstance) => Effect.Effect<void, unknown>
+  readonly verify: (instance: RegisteredInstance) => Effect.Effect<void, DeliveryError>
+  readonly ready: (instance: RegisteredInstance) => Effect.Effect<void, DeliveryError>
+  readonly paste: (instance: RegisteredInstance, text: string) => Effect.Effect<void, DeliveryError>
+  readonly enter: (instance: RegisteredInstance) => Effect.Effect<void, DeliveryError>
 }
 export type SourceEvent = (
   | { readonly type: "start" | "working" }
@@ -61,6 +65,22 @@ function removed(model: Model, id: string): Model {
     )
   }
 }
+function sourceCurrent(source: SourceState | undefined, claim: Claim): boolean {
+  return (
+    source !== undefined &&
+    source.registration === claim.state.registration &&
+    source.generation === claim.binding.generation &&
+    source.activity === claim.state.activity &&
+    source.binding?.target.id === claim.binding.target.id
+  )
+}
+function receiverCurrent(receiver: SourceState | undefined, claim: Claim): boolean {
+  return (
+    receiver !== undefined &&
+    receiver.registration === claim.receiver.registration &&
+    receiver.activity === claim.receiver.activity
+  )
+}
 export const makeController = (port: ControllerPort, epoch = "fixture") =>
   Effect.gen(function* () {
     const scope = yield* Effect.scope
@@ -77,14 +97,14 @@ export const makeController = (port: ControllerPort, epoch = "fixture") =>
         const state = lookup(model.sources, id)
         return state === undefined ? model : { ...model, sources: { ...model.sources, [id]: f(state) } }
       })
-    const deliver = (id: string) =>
+    const deliver = (id: string, expected: Candidate) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
           const claim = yield* Ref.modify(ref, (model): readonly [Claim | undefined, Model] => {
             const state = lookup(model.sources, id),
               binding = state?.binding,
               candidate = state?.candidate
-            if (state === undefined || binding === undefined || candidate === undefined) return [undefined, model]
+            if (state === undefined || binding === undefined || candidate !== expected) return [undefined, model]
             const receiver = lookup(model.sources, binding.target.id),
               key = paneKey(binding.target.address)
             if (receiver === undefined) return [undefined, model]
@@ -113,20 +133,11 @@ export const makeController = (port: ControllerPort, epoch = "fixture") =>
             ]
           })
           if (claim === undefined) return
-          const { binding, candidate, key, receiver, state } = claim
+          const { binding, candidate, key, state } = claim
           const current = Effect.map(Ref.get(ref), (m) => {
             const s = lookup(m.sources, id),
               r = lookup(m.sources, binding.target.id)
-            return (
-              s !== undefined &&
-              r !== undefined &&
-              s.registration === state.registration &&
-              s.generation === binding.generation &&
-              s.activity === state.activity &&
-              s.binding?.target.id === binding.target.id &&
-              r?.registration === receiver.registration &&
-              r.activity === receiver.activity
-            )
+            return sourceCurrent(s, claim) && receiverCurrent(r, claim)
           })
           const write = yield* Ref.make(false)
           const requireCurrent = Effect.flatMap(current, (yes) =>
@@ -161,14 +172,16 @@ export const makeController = (port: ControllerPort, epoch = "fixture") =>
             yield* requireCurrent
             yield* port.enter(binding.target)
             yield* record({ _tag: "HandedOff", outcome: candidate.outcome })
-          }).pipe(
-            Effect.catchCause((cause) =>
-              Effect.flatMap(Ref.get(write), (writing) =>
-                record({ _tag: writing ? "Unknown" : "Failed", message: String(cause) })
-              )
-            )
-          )
+          })
           yield* restore(handoff).pipe(
+            Effect.onExit((exit) =>
+              exit._tag === "Success"
+                ? Effect.void
+                : Effect.flatMap(Ref.get(write), (writing) =>
+                    record({ _tag: writing ? "Unknown" : "Failed", message: String(exit.cause) })
+                  )
+            ),
+            Effect.catchCause((cause) => (Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.void)),
             Effect.ensuring(Ref.update(ref, (m) => ({ ...m, occupants: m.occupants.filter((k) => k !== key) })))
           )
         })
@@ -230,19 +243,19 @@ export const makeController = (port: ControllerPort, epoch = "fixture") =>
           const state = yield* status(id)
           if (event.type === "settled" && state.instance.kind !== "pi")
             return yield* Effect.fail(new ControllerError({ message: "Only Pi has authoritative settled events" }))
+          const candidate = "outcome" in event ? { outcome: event.outcome } : undefined
           yield* update(id, (s) => ({
             ...s,
             attribution: event.attribution ?? s.attribution,
-            ...("outcome" in event
-              ? { candidate: { activity: s.activity, outcome: event.outcome } }
-              : { activity: s.activity + 1, candidate: undefined })
+            ...("outcome" in event ? { candidate } : { activity: s.activity + 1, candidate: undefined })
           }))
-          if (event.type === "settled") yield* Effect.forkIn(deliver(id), scope)
+          if (event.type === "settled" && candidate !== undefined) yield* Effect.forkIn(deliver(id, candidate), scope)
         }),
       confirm: (id, kind, outcome) =>
         Effect.gen(function* () {
           const s = yield* status(id)
-          if (kind !== "pi" && s.instance.kind === kind && s.candidate?.outcome === outcome) yield* deliver(id)
+          if (kind !== "pi" && s.instance.kind === kind && s.candidate?.outcome === outcome)
+            yield* deliver(id, s.candidate)
         })
     } satisfies Controller
   })

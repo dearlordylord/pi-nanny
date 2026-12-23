@@ -4,10 +4,10 @@ import { makeController } from "./controller.js"
 import type { SourceEvent } from "./controller.js"
 import { Identity } from "./identity.js"
 import { Rex } from "./rex.js"
-import type { Outcome, RegisteredInstance, VerifiedProcessIdentity } from "./model.js"
+import type { Outcome, RegisteredInstance, SourceState, VerifiedProcessIdentity } from "./model.js"
 import { paneKey } from "./model.js"
 import { receiverPort, statusRecords, subscribe } from "./runtime.js"
-import type { TerminalEvent } from "./runtime.js"
+import type { StatusRecord, TerminalEvent } from "./runtime.js"
 export class ServiceError extends Data.TaggedError("ServiceError")<{ readonly message: string }> {}
 interface Listener {
   readonly instance: RegisteredInstance
@@ -51,6 +51,19 @@ export const makeService = Effect.gen(function* () {
       for (const id of Object.keys(yield* Ref.get(entries))) yield* remove(id)
     })
   yield* Effect.addFinalizer(close)
+  const confirmTerminal = (entry: Listener, record: StatusRecord, before: SourceState, outcome: Outcome) =>
+    Effect.gen(function* () {
+      yield* identity.verify(entry.instance)
+      const records = yield* statusRecords(entry.instance, rex)
+      if (!records.some((r) => r.state === record.state && r.updated_at === record.updated_at)) return
+      const latest = yield* get(entry.instance.id)
+      if (latest?.token !== entry.token || latest.storing !== 0 || record.updated_at <= latest.floor) return
+      const now = yield* controller.status(entry.instance.id)
+      if (now.activity !== before.activity || now.generation !== before.generation) return
+      yield* update(entry, (r) => ({ ...r, active: false, floor: record.updated_at }))
+      yield* controller.event(entry.instance.id, { type: "stop", outcome })
+      yield* controller.confirm(entry.instance.id, entry.instance.kind, outcome)
+    })
   const terminal = (entry: Listener, event: TerminalEvent) =>
     Effect.gen(function* () {
       const row = yield* get(entry.instance.id)
@@ -64,16 +77,7 @@ export const makeService = Effect.gen(function* () {
       const before = yield* controller.status(entry.instance.id)
       const outcome = waitingOutcome(event.record.state, row.active, before.candidate?.outcome)
       if (outcome === undefined) return
-      yield* identity.verify(entry.instance)
-      const records = yield* statusRecords(entry.instance, rex)
-      if (!records.some((r) => r.state === event.record.state && r.updated_at === event.record.updated_at)) return
-      const latest = yield* get(entry.instance.id)
-      if (latest?.token !== entry.token || latest.storing !== 0 || event.record.updated_at <= latest.floor) return
-      const now = yield* controller.status(entry.instance.id)
-      if (now.activity !== before.activity || now.generation !== before.generation) return
-      yield* update(entry, (r) => ({ ...r, active: false, floor: event.record.updated_at }))
-      yield* controller.event(entry.instance.id, { type: "stop", outcome })
-      yield* controller.confirm(entry.instance.id, entry.instance.kind, outcome)
+      yield* confirmTerminal(entry, event.record, before, outcome)
     })
   const launch = (effect: Effect.Effect<void, unknown>) => {
     Effect.runFork(Effect.forkIn(effect, scope))
@@ -131,14 +135,7 @@ export const makeService = Effect.gen(function* () {
     Effect.gen(function* () {
       const entry = yield* get(id)
       if (!entry) return yield* fail("Unknown registration")
-      if (origin !== undefined && !sameOrigin(origin, entry.instance.identity))
-        return yield* fail("Stale runtime hook origin")
-      if (
-        input.attribution !== undefined &&
-        entry.instance.logicalSessionId !== undefined &&
-        input.attribution.sessionId !== entry.instance.logicalSessionId
-      )
-        return yield* fail("Stale logical session hook")
+      yield* validateHook(entry.instance, input, origin)
       yield* controller.event(id, input)
       if (input.type === "start" || input.type === "working") {
         yield* update(entry, (r) => ({ ...r, active: true }))
@@ -209,4 +206,16 @@ function olderEnrollment(candidate: RegisteredInstance, existing: RegisteredInst
 
 function lookup<A>(rows: Readonly<Record<string, A>>, key: string): A | undefined {
   return Object.hasOwn(rows, key) ? rows[key] : undefined
+}
+
+function validateHook(instance: RegisteredInstance, input: SourceEvent, origin: VerifiedProcessIdentity | undefined) {
+  return Effect.gen(function* () {
+    if (origin !== undefined && !sameOrigin(origin, instance.identity)) return yield* fail("Stale runtime hook origin")
+    if (
+      input.attribution !== undefined &&
+      instance.logicalSessionId !== undefined &&
+      input.attribution.sessionId !== instance.logicalSessionId
+    )
+      return yield* fail("Stale logical session hook")
+  })
 }

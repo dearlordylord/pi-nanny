@@ -13,6 +13,19 @@ const cases = [
   ["export async function bad() {}", "async functions"],
   ["export function bad() { throw new Error() }", "typed Effect failures"],
   ["export type Bad = Promise<void>", "Authored Promise"],
+  ["export const bad = globalThis['Promise']", "Authored Promise"],
+  [
+    "import { Effect } from 'effect'; const namespace = Effect; export const bad = namespace[name]",
+    "Namespace value escapes"
+  ],
+  ["import { Effect as E } from 'effect'; export const bad = E[name]", "Do not alias"],
+  ["import * as E from 'effect/Effect'; export const bad = E[name]", "canonical Effect"],
+  ["export const bad = globalThis[name]", "Dynamic Effect namespace"],
+  ["export { runPromise as execute } from 'effect/Effect'", "re-exports"],
+  [
+    "import { Data } from 'effect'; export class Bad extends Data.TaggedError('Bad') { mutate() {} }",
+    "Business classes"
+  ],
   ["import { Effect } from 'effect'; export const bad = Effect.runPromise", "Promise runners"],
   ["import { Schema } from 'effect'; export const bad = Schema.decodeUnknownSync", "effectful schema"],
   ["export class Bad {}", "Business classes"],

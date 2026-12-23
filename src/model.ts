@@ -47,7 +47,6 @@ export type DeliveryResult =
   | { readonly _tag: "HandedOff"; readonly outcome: Outcome }
   | { readonly _tag: "Failed" | "Unknown"; readonly message: string }
 export interface Candidate {
-  readonly activity: number
   readonly outcome: Outcome
 }
 export interface Binding {
