@@ -2,9 +2,11 @@ import { Cause, Data, Effect, Ref } from "effect"
 import type { AgentKind, Attribution, Candidate, DeliveryResult, Outcome, Participant, SourceState } from "./model.js"
 import { claimed, detached, lookup, notification, receiverCurrent, removed, sourceCurrent } from "./controller-state.js"
 import type { Model } from "./controller-state.js"
-import type { DeliveryApi, DeliveryError } from "./delivery.js"
+import type { DeliveryError, WithheldError } from "./delivery.js"
 import { explain } from "./explain.js"
-import type { ObservationApi, ObservationError } from "./observation.js"
+import { failure, handoff, pendingResult } from "./handoff.js"
+import type { HandoffServices } from "./handoff.js"
+import type { ObservationError } from "./observation.js"
 export class ControllerError extends Data.TaggedError("ControllerError")<{ readonly message: string }> {}
 export type SourceEvent = (
   | { readonly type: "start" | "working" }
@@ -31,15 +33,12 @@ export interface Controller {
   readonly event: (id: string, event: SourceEvent) => Effect.Effect<void, ControllerError>
   readonly confirm: (id: string, kind: AgentKind, outcome: Outcome) => Effect.Effect<void, ControllerError>
 }
-type WriteError = ControllerError | DeliveryError | ObservationError
-export interface ControllerServices {
-  readonly observation: Pick<ObservationApi, "verify">
-  readonly delivery: DeliveryApi
-}
+type WriteError = ControllerError | DeliveryError | WithheldError | ObservationError
 const redeliveryPause = 1000
 const longestRedeliveryPause = 15000
-export const makeController = ({ delivery, observation }: ControllerServices, epoch = "fixture") =>
+export const makeController = (services: HandoffServices, epoch = "fixture") =>
   Effect.gen(function* () {
+    const { delivery, observation } = services
     const scope = yield* Effect.scope
     const ref = yield* Ref.make<Model>({ sources: {}, occupants: [], serial: 0 })
     const status = (id: string) =>
@@ -172,31 +171,30 @@ export const makeController = ({ delivery, observation }: ControllerServices, ep
                           s.lastAttempt?.generation === binding.generation
                             ? { generation: binding.generation, result }
                             : s.lastAttempt,
-                        deferred: valid && result._tag === "Failed" ? candidate : undefined,
+                        deferred: valid && pendingResult(result) ? candidate : undefined,
+                        withheld: nextWithheld(s, result),
                         result: valid ? result : s.result
                       }
                 )
               )
             )
-          const handoff = Effect.gen(function* () {
-            yield* observation.verify(state.instance)
-            yield* delivery.check(binding.target)
-            yield* observation.verify(state.instance)
-            yield* requireCurrent
-            yield* delivery.submit(binding.target, {
-              text: notification(state.instance.id, candidate.outcome),
-              confirm: requireCurrent,
-              started: Ref.set(write, true)
-            })
-            yield* record({ _tag: "HandedOff", outcome: candidate.outcome })
-          })
-          yield* restore(handoff).pipe(
+          const text = notification(state.instance.id, candidate.outcome)
+          // Text left in the prompt outlives its stop, until it is submitted or found missing.
+          const nextWithheld = (now: SourceState, { _tag }: DeliveryResult) =>
+            _tag === "Withheld" && now.generation === binding.generation
+              ? { text, activity: state.activity }
+              : _tag === "Failed"
+                ? now.withheld
+                : undefined
+          const sent = Effect.andThen(
+            handoff(services, claim, { text, confirm: requireCurrent, started: Ref.set(write, true) }),
+            record({ _tag: "HandedOff", outcome: candidate.outcome })
+          )
+          yield* restore(sent).pipe(
             Effect.onExit((exit) =>
               exit._tag === "Success"
                 ? Effect.void
-                : Effect.flatMap(Ref.get(write), (writing) =>
-                    record({ _tag: writing ? "Unknown" : "Failed", message: explain(Cause.squash(exit.cause)) })
-                  )
+                : Effect.flatMap(Ref.get(write), (writing) => record(failure(Cause.squash(exit.cause), writing)))
             ),
             Effect.catchCause((cause) => (Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.void)),
             Effect.ensuring(Ref.update(ref, (m) => ({ ...m, occupants: m.occupants.filter((k) => k !== key) })))
@@ -212,7 +210,9 @@ export const makeController = ({ delivery, observation }: ControllerServices, ep
         if (state?.deferred === undefined || state.binding === undefined) return false
         const { binding, deferred } = state
         const ready = yield* Effect.exit(
-          Effect.andThen(delivery.check(binding.target), observation.verify(state.instance))
+          state.withheld === undefined
+            ? Effect.andThen(delivery.check(binding.target), observation.verify(state.instance))
+            : Effect.void
         )
         if (ready._tag === "Success") {
           yield* update(id, (now) =>

@@ -49,6 +49,8 @@ It listens on `127.0.0.1`. Clients use `NANNY_URL`, which defaults to `http://12
 
 Registrations and attachments are held in memory. After a restart, repeat `nanny supervise`, or register and attach hook-based agents again.
 
+To see where time goes, set `NANNY_TRACE` to a file path before starting `nanny`. Each finished operation adds one JSON line with its name, start, duration and success, without any message text.
+
 `NANNY_*` variables are read when a process starts, and empty values count as unset.
 
 ## Register agents through hooks

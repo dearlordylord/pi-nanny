@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 // Private Rex server, packaged nanny and scripted agents in one temporary directory.
 // It never contacts the user's Rex server, controller, settings or a model.
@@ -10,11 +10,12 @@ const portBase = 20000
 const port = portBase + (process.pid % portBase)
 export const env = { ...process.env, XDG_STATE_HOME: join(root, "state"), REX_SERVER: server }
 env.NANNY_URL = `http://127.0.0.1:${port}`
+env.NANNY_TRACE = join(root, "trace.jsonl")
 for (const name of ["REX_BLOCK", "REX_SESSION", "NANNY_CONTAINER_EXECUTABLE", "NANNY_CONFIG", "NANNY_INSTANCE"])
   delete env[name]
 const results = []
 const pause = 200
-const patience = 30000
+const patience = 90000
 export const sleep = (milliseconds) => Atomics.wait(new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT)), 0, 0, milliseconds)
 export const run = (program, args, options = {}) => spawnSync(program, args, { encoding: "utf8", env, cwd: root, ...options })
 export const must = (program, args, options) => {
@@ -40,9 +41,10 @@ const controllerState = () => {
   return ids.map((id) => run(nanny, ["status", id]).stdout.trim()).join("\n")
 }
 export const check = (name, probe) => {
+  const begun = performance.now()
   const evidence = probe()
   results.push(name)
-  process.stdout.write(`ok ${results.length} ${name}${typeof evidence === "string" ? ` [${evidence}]` : ""}\n`)
+  process.stdout.write(`ok ${results.length} ${name}${typeof evidence === "string" ? ` [${evidence}]` : ""} (${Math.round(performance.now() - begun)} ms)\n`)
 }
 export const entries = (path) =>
   existsSync(path)
@@ -50,7 +52,7 @@ export const entries = (path) =>
     : []
 export const turns = (rows) => rows.filter((row) => row.kind === "turn").map((row) => row.text)
 export const pane = (session, label, command) => {
-  const variables = ["XDG_STATE_HOME", "REX_SERVER", "NANNY_URL", "PATH", "FAKE_LOG"].flatMap((name) =>
+  const variables = ["XDG_STATE_HOME", "REX_SERVER", "NANNY_URL", "PATH", "FAKE_LOG", "FAKE_OVERTAKE", "NANNY_TRACE"].flatMap((name) =>
     env[name] === undefined ? [] : ["--env", `${name}=${env[name]}`]
   )
   const created = JSON.parse(
@@ -73,8 +75,14 @@ export const review = (reviewer, command) => {
   return { code: Number(row.kind.slice("exit ".length)), text: row.text }
 }
 export const notices = (log = reviewerLog) => turns(entries(log)).filter((text) => text.startsWith("[nanny "))
-export const build = (target, file) =>
-  must("bun", ["build", join(import.meta.dirname, "fake-agent.ts"), "--compile", `--target=${target}`, `--outfile=${file}`])
+// The agent is compiled once per source change. Runs share its blocks through copy-on-write.
+export const build = (target, file) => {
+  const source = join(import.meta.dirname, "fake-agent.ts")
+  const cached = join(import.meta.dirname, "..", "..", "build", `probe-agent-${target}`)
+  if (!existsSync(cached) || statSync(cached).mtimeMs < statSync(source).mtimeMs)
+    must("bun", ["build", source, "--compile", `--target=${target}`, `--outfile=${cached}`])
+  copyFileSync(cached, file, constants.COPYFILE_FICLONE)
+}
 export const controllerPid = () => run("pgrep", ["-f", `nanny serve ${port}`]).stdout.trim()
 const repository = join(import.meta.dirname, "..", "..")
 export const installer = (...args) => run(process.execPath, ["scripts/install.mjs", ...args], { cwd: repository })
@@ -111,6 +119,22 @@ export const startReviewer = () => {
   rex("new", "host", "--json")
   return pane("host", "reviewer", [join(root, "host", "claude")])
 }
+// Where the time of this run went, by finished span. Nested spans overlap, so totals do not add up.
+const timings = () => {
+  const groups = Map.groupBy(entries(env.NANNY_TRACE), (row) => row.name)
+  const rows = [...groups].map(([name, spans]) => {
+    const ms = spans.map((span) => span.ms).toSorted((a, b) => a - b)
+    const total = ms.reduce((sum, value) => sum + value, 0)
+    return { name, calls: ms.length, failed: spans.filter((span) => !span.ok).length, median: ms[ms.length >> 1], longest: Math.max(...ms), total }
+  })
+  const shown = 14
+  return rows
+    .toSorted((a, b) => b.total - a.total)
+    .slice(0, shown)
+    .map(({ calls, failed, longest, median, name, total }) =>
+      `time ${name}: ${calls} calls, ${failed} failed, median ${Math.round(median)} ms, longest ${Math.round(longest)} ms, total ${Math.round(total)} ms`)
+    .join("\n")
+}
 export const runLab = (scenario, cleanup) => {
   try {
     scenario()
@@ -120,6 +144,6 @@ export const runLab = (scenario, cleanup) => {
     if (listening !== "") process.kill(Number(listening))
     cleanup()
     daemon.rex?.kill()
-    process.stdout.write(`kept ${root}\n`)
+    process.stdout.write(`${timings()}\nkept ${root}\n`)
   }
 }

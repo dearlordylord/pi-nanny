@@ -4,7 +4,7 @@ import { Config, Context, Data, Effect, Layer, Schema } from "effect"
 import type { RegisteredInstance, VerifiedProcessIdentity } from "./model.js"
 import { Rex } from "./rex.js"
 import type { RexApi } from "./rex.js"
-import { command, processCommand } from "./transport.js"
+import { command, decodeOutput, processCommand } from "./transport.js"
 export class IdentityFailure extends Data.TaggedError("IdentityFailure")<{ readonly message: string }> {}
 
 const nonceBytes = 32
@@ -36,10 +36,13 @@ const dockerRuntime = Effect.fn("dockerRuntime")(function* (identity: VerifiedPr
   if (identity._tag !== "Docker")
     return yield* Effect.fail(new IdentityFailure({ message: "Expected Docker identity" }))
   const raw = yield* command("docker", ["inspect", identity.containerId])
-  const containers = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Container))(raw)
+  const containers = yield* decodeOutput("docker inspect", Container)(raw)
   if (containers.length !== 1 || containers[0]?.Id !== identity.containerId)
     return yield* Effect.fail(new IdentityFailure({ message: "Container changed" }))
-  return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Runtime))(
+  return yield* decodeOutput(
+    "the container helper",
+    Runtime
+  )(
     yield* command("docker", [
       "exec",
       identity.containerId,
@@ -85,7 +88,7 @@ export const verifyNativePane = Effect.fn("verifyNativePane")(function* (instanc
   if (["", "?", "??"].includes(instance.identity.tty))
     return yield* Effect.fail(new IdentityFailure({ message: "Runtime has no terminal" }))
   const raw = yield* rex.request(instance.address, { type: "process" })
-  const process = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Processes))(raw)
+  const process = yield* decodeOutput("rex pane process", Processes)(raw)
   if (process.foreground?.pid !== instance.identity.pid && process.child?.pid !== instance.identity.pid)
     return yield* Effect.fail(new IdentityFailure({ message: "Runtime is not in selected pane" }))
 })
@@ -109,7 +112,7 @@ export const attest = Effect.fn("attest")(function* (instance: RegisteredInstanc
   const challenge = Effect.gen(function* () {
     yield* emit(instance, nonce)
     const raw = yield* rex.request(instance.address, { type: "status" })
-    const status = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Status))(raw)
+    const status = yield* decodeOutput("rex pane status", Status)(raw)
     if (!status.records.some((record) => record.id === "nanny-attest" && record.msg === nonce))
       return yield* Effect.fail(new IdentityFailure({ message: "Pane attestation failed" }))
     yield* verifyIdentity(instance, rex)
@@ -139,7 +142,7 @@ export function dockerClient(name: string): boolean {
 export const withPaneOwner = Effect.fn("withPaneOwner")(function* (instance: RegisteredInstance, rex: RexApi) {
   if (instance.identity._tag !== "Docker") return instance
   const raw = yield* rex.request(instance.address, { type: "process" })
-  const process = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Processes))(raw)
+  const process = yield* decodeOutput("rex pane process", Processes)(raw)
   const owner = [process.foreground, process.child].find((row) => row !== null && dockerClient(row.name))
   if (owner === undefined || owner === null)
     return yield* Effect.fail(new IdentityFailure({ message: "Docker pane has no qualified outer owner" }))

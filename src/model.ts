@@ -60,7 +60,7 @@ export type Outcome = "completed" | "failed" | "interrupted" | "unknown"
 export type DeliveryResult =
   | { readonly _tag: "Detached" | "Attached" }
   | { readonly _tag: "HandedOff"; readonly outcome: Outcome }
-  | { readonly _tag: "Failed" | "Unknown"; readonly message: string }
+  | { readonly _tag: "Failed" | "Withheld" | "Unknown"; readonly message: string }
 export interface Candidate {
   readonly outcome: Outcome
 }
@@ -71,6 +71,8 @@ export interface Binding {
 export interface SourceState {
   readonly continuation?: DeliveryResult | undefined
   readonly deferred?: Candidate | undefined
+  // Text that reached the reviewer's prompt without Enter, and the stop it announced.
+  readonly withheld?: { readonly text: string; readonly activity: number } | undefined
   // The reviewer has already read the review of the current stop.
   readonly reviewed?: boolean | undefined
   readonly attribution: Attribution | undefined

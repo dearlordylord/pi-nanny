@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { Effect, Layer, Result } from "effect"
-import { effectTest, eventually } from "./effect-test.js"
+import { virtualTest, eventually } from "./effect-test.js"
 import { explain } from "../src/explain.js"
 import type { VerifiedProcessIdentity } from "../src/model.js"
 import { ObserversLive } from "../src/observers.js"
@@ -38,7 +38,7 @@ const setup = Effect.gen(function* () {
   }
   return { ...server, service, pastes, delivered, reviewerTurn }
 })
-effectTest(
+virtualTest(
   "each finished turn of the enrolled thread notifies the reviewer once",
   Effect.gen(function* () {
     const { begin, changed, delivered, end, pastes, queries } = yield* setup
@@ -65,7 +65,7 @@ effectTest(
     assert.ok(queries.every((query) => query.threadId === "chosen"))
   })
 )
-effectTest(
+virtualTest(
   "approval and input waits are not stops",
   Effect.gen(function* () {
     const { begin, changed, delivered, end, pastes, service, threads } = yield* setup
@@ -84,7 +84,7 @@ effectTest(
     assert.equal(pastes().length, 1)
   })
 )
-effectTest(
+virtualTest(
   "a turn resumed before its stop is read produces no stale notice",
   Effect.gen(function* () {
     const { begin, delivered, end, pastes, service, threads } = yield* setup
@@ -100,7 +100,7 @@ effectTest(
     assert.equal(pastes().length, 1)
   })
 )
-effectTest(
+virtualTest(
   "an endpoint restart keeps the registration and reports the missed turn once",
   Effect.gen(function* () {
     const { begin, connections, delivered, down, end, pastes, service, up } = yield* setup
@@ -122,7 +122,7 @@ effectTest(
     assert.equal(connections.size, 0)
   })
 )
-effectTest(
+virtualTest(
   "observation grants no input route and no reviewer role",
   Effect.gen(function* () {
     const { begin, delivered, end, pastes, service } = yield* setup
@@ -140,7 +140,7 @@ effectTest(
     assert.match(yield* service.capture(worker.id), /turn-2/u)
   })
 )
-effectTest(
+virtualTest(
   "a thread the endpoint does not know is not enrolled",
   Effect.gen(function* () {
     const { service } = yield* setup
@@ -148,7 +148,7 @@ effectTest(
     assert.equal((yield* service.registrations).length, 2)
   })
 )
-effectTest(
+virtualTest(
   "a notice waiting for the reviewer survives an endpoint outage",
   Effect.gen(function* () {
     const { begin, delivered, down, end, pastes, reviewerTurn, up } = yield* setup
@@ -166,7 +166,7 @@ effectTest(
     assert.equal(pastes().length, 1)
   })
 )
-effectTest(
+virtualTest(
   "a stop is reported when confirming it fails once while the watch stays connected",
   Effect.gen(function* () {
     const { begin, control, delivered, end, pastes } = yield* setup
@@ -178,7 +178,7 @@ effectTest(
     assert.equal(pastes().length, 1)
   })
 )
-effectTest(
+virtualTest(
   "a turn without a recorded start time is still news",
   Effect.gen(function* () {
     const { changed, delivered, pastes, threads } = yield* setup

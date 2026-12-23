@@ -14,9 +14,21 @@ const containerLog = (path) => {
   const result = run("docker", ["exec", container, "cat", path])
   return result.status === 0 ? result.stdout.split("\n").filter(Boolean).map((line) => JSON.parse(line)) : []
 }
+// Docker's own speed, without Nanny. A saturated virtual machine makes a failed run say nothing about the product.
+const usable = 5000
+const dockerSpeed = () => {
+  const samples = Array.from({ length: 5 }, () => {
+    const start = performance.now()
+    run("docker", ["exec", container, "true"])
+    return Math.round(performance.now() - start)
+  })
+  process.stdout.write(`docker exec true: ${samples.join(", ")} ms\n`)
+  return Math.max(...samples)
+}
 const scenario = () => {
   startRex()
-  must("docker", ["run", "-d", "--rm", "--name", container, "--label", "nanny.lab=1", image, "sleep", "900"])
+  must("docker", ["run", "-d", "--rm", "--name", container, "--label", "nanny.lab=1", image, "sleep", "1800"])
+  assert.ok(dockerSpeed() < usable, "INCONCLUSIVE: Docker is too slow to test Nanny")
   build("bun-linux-arm64", join(root, "codex"))
   copyFileSync(join(root, "codex"), join(root, "claude.exe"))
   must("docker", ["exec", container, "mkdir", "-p", "/opt/fake", npmClaude.replace("/claude.exe", "")])
@@ -196,4 +208,7 @@ const scenario = () => {
     assert.notEqual(installer("remove-container", container).status, 0)
   })
 }
-runLab(scenario, () => run("docker", ["stop", "-t", "0", container]))
+runLab(scenario, () => {
+  dockerSpeed()
+  run("docker", ["stop", "-t", "0", container])
+})

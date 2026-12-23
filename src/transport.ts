@@ -8,22 +8,30 @@ export class CommandError extends Data.TaggedError("CommandError")<{
 // Dates and file names from ps and lsof follow the locale and time zone, which differ between a hook and the controller.
 const neutral = { LC_ALL: "en_US.UTF-8", TZ: "UTC" }
 export const processCommand = (program: "ps" | "lsof", args: readonly string[]) =>
-  command(program, args, undefined, neutral)
+  command(program, args, { environment: neutral })
+const localLimit = 5000
+// A container start waits for a CPU inside a virtual machine that the supervised work itself can saturate.
+const containerLimit = 15000
+export const timeLimit = (program: string) => (program === "docker" ? containerLimit : localLimit)
+interface CommandOptions {
+  readonly environment?: Readonly<Record<string, string>>
+  readonly limit?: number
+}
 export function command(
   program: string,
   args: readonly string[],
-  signal?: AbortSignal,
-  environment: Readonly<Record<string, string>> = {}
+  { environment = {}, limit = timeLimit(program) }: CommandOptions = {}
 ): Effect.Effect<string, CommandError> {
   return Effect.callback<string, CommandError>((resume) => {
     const child = execFile(
       program,
       [...args],
       {
-        timeout: 5000,
+        timeout: limit,
+        // Docker's client catches SIGTERM and exits with 0, which would pass for a complete, empty answer.
+        killSignal: "SIGKILL",
         maxBuffer: 1024 * 1024,
-        env: { ...process.env, ...environment },
-        ...(signal === undefined ? {} : { signal })
+        env: { ...process.env, ...environment }
       },
       (cause, stdout) => {
         resume(
@@ -36,7 +44,7 @@ export function command(
     return Effect.sync(() => {
       child.kill()
     })
-  })
+  }).pipe(Effect.withSpan(`command ${program}`))
 }
 const exitReason = ({ code, killed, signal }: ExecFileException) =>
   killed === true ? "timed out" : signal === undefined || signal === null ? `exit ${code}` : `signal ${signal}`

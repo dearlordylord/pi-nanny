@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { Effect, Ref } from "effect"
-import { effectTest, eventually } from "./effect-test.js"
+import { virtualTest, eventually } from "./effect-test.js"
 import { Command } from "effect/cli"
 import { CliPlatform } from "../src/cli-platform.js"
 import { superviseFlags } from "../src/commands.js"
@@ -52,7 +52,7 @@ function setup(verify?: () => Effect.Effect<void, IdentityError>) {
     return { ...fixture, service, emit, report, pastes }
   })
 }
-effectTest(
+virtualTest(
   "a worker without hooks wakes its reviewer once per terminal stop",
   Effect.gen(function* () {
     const { pastes, report } = yield* setup()
@@ -64,7 +64,7 @@ effectTest(
     assert.equal(pastes(), 1)
   })
 )
-effectTest(
+virtualTest(
   "a turn that starts before its input receipt returns still reports its stop",
   Effect.gen(function* () {
     let begin = () => {}
@@ -101,7 +101,7 @@ effectTest(
     assert.equal((yield* service.controller.status("worker")).continuation, undefined)
   })
 )
-effectTest(
+virtualTest(
   "a stop during the reviewer's turn is delivered when that turn ends",
   Effect.gen(function* () {
     const { pastes, report, service } = yield* setup()
@@ -122,7 +122,7 @@ effectTest(
   })
 )
 for (const change of ["working", "detach", "review"]) {
-  effectTest(
+  virtualTest(
     `${change} cancels a waiting notification`,
     Effect.gen(function* () {
       const { pastes, report, service } = yield* setup()
@@ -138,7 +138,7 @@ for (const change of ["working", "detach", "review"]) {
     })
   )
 }
-effectTest(
+virtualTest(
   "an uncertain notification is never deferred",
   Effect.gen(function* () {
     const pastes = yield* Ref.make(0)
@@ -159,7 +159,7 @@ effectTest(
     assert.equal(yield* Ref.get(pastes), 1)
   })
 )
-effectTest(
+virtualTest(
   "moving a block between sessions keeps its binding and reports the stop missed meanwhile",
   Effect.gen(function* () {
     const { emit, pastes, report, service, statuses, watchers } = yield* setup()
@@ -174,7 +174,7 @@ effectTest(
     assert.equal((yield* service.controller.status("worker")).binding?.target.id, "reviewer")
   })
 )
-effectTest(
+virtualTest(
   "a closed block loses its registration after identity checks fail",
   Effect.gen(function* () {
     let alive = true
@@ -187,7 +187,7 @@ effectTest(
     assert.deepEqual(yield* service.registrations, ["reviewer"])
   })
 )
-effectTest(
+virtualTest(
   "rejections keep the underlying reason",
   Effect.sync(() => {
     const failure = new IdentityError({ cause: new IdentityFailure({ message: "Not a qualified claude executable" }) })
@@ -195,7 +195,7 @@ effectTest(
     assert.equal(explain({ cause: { cause: "deep" } }), "deep")
   })
 )
-effectTest(
+virtualTest(
   "Linux caller lookup selects the client side of the exact connection",
   Effect.sync(() => {
     const row = (local: string, remote: string, inode: string) =>
@@ -209,7 +209,7 @@ effectTest(
     assert.equal(socketInode(table, 50002, 7391), undefined)
   })
 )
-effectTest(
+virtualTest(
   "container parsing rejects near matches",
   Effect.sync(() => {
     const named = [
@@ -229,7 +229,7 @@ effectTest(
     assert.equal(containerWord("docker --context remote exec -it jewel codex"), undefined)
   })
 )
-effectTest(
+virtualTest(
   "supervise accepts only complete and known options",
   Effect.gen(function* () {
     const seen: unknown[] = []

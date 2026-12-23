@@ -10,6 +10,10 @@ Pi's SDK requires Promise-returning command handlers. The isolated [SDK bridge](
 
 Recovery must preserve intent without replaying uncertain terminal input: a lost receipt cannot distinguish input that was accepted from input that was lost. The [recovery design](../research/recovery/design.md) persists intent and keeps ownership and review capabilities in memory.
 
+A notification pasted without Enter is the one interrupted write with a known outcome: RoboNanny itself did not send the Enter. Completing it is not a replay, because the text is never pasted again and any change to the prompt cancels it.
+
+A command that reaches its time limit is killed with SIGKILL. Docker's client answers SIGTERM by exiting with code 0, which would turn a timeout into an empty success.
+
 Observation and delivery are separate services because evidence for one is not evidence for the other. A Codex thread can be observed reliably while no terminal is known to show it, so an observer never supplies a destination.
 
 A notification refused before any write is kept until the supervisor is free. Dropping it would lose the first stop whenever the worker finishes during the supervisor's setup turn. This is one pending fact per worker in memory, not a queue.

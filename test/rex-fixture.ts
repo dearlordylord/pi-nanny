@@ -15,11 +15,15 @@ export function rexFixture(
     readonly request?: (address: RexAddress, operation: RexOperation) => void
     // How long the terminal takes to acknowledge Enter after the agent has received it.
     readonly receipt?: Duration.Input
+    // How long each terminal request takes to arrive, and its answer to return.
+    readonly latency?: () => Duration.Input
   } = {}
 ) {
   const observe = hooks.request ?? (() => {})
   const accepted = Effect.succeed("{}")
   const acknowledge = hooks.receipt === undefined ? accepted : Effect.delay(accepted, hooks.receipt)
+  const { latency } = hooks
+  const travel = latency === undefined ? Effect.void : Effect.suspend(() => Effect.sleep(latency()))
   const requests: { address: RexAddress; operation: RexOperation }[] = []
   const watchers: { address: RexAddress; receive: (event: unknown) => void; lost: () => void; closed: boolean }[] = []
   const statuses = new Map<string, readonly StatusRecord[]>()
@@ -46,7 +50,7 @@ export function rexFixture(
               JSON.stringify({ child: { pid: 1, name: "codex" }, foreground: { pid: 1, name: "codex" } })
             )
         }
-      }),
+      }).pipe((answer) => Effect.andThen(travel, Effect.ensuring(answer, travel))),
     watch: (address, receive, lost) =>
       Effect.sync(() => {
         const watcher = { address, receive, lost, closed: false }

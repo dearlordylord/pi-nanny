@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { Deferred, Effect, Fiber, Ref, Result } from "effect"
-import { effectTest } from "./effect-test.js"
+import { virtualTest } from "./effect-test.js"
 import { DeliveryError } from "../src/delivery.js"
 import { terminalController } from "./terminal-controller.js"
 import type { ControllerPort } from "./terminal-controller.js"
@@ -27,7 +27,7 @@ const setup = (ready: ControllerPort["ready"] = () => Effect.void) =>
     yield* controller.attach("source", "target")
     return { controller, writes }
   })
-effectTest(
+virtualTest(
   "stop stores a candidate; fresh confirmation consumes once",
   Effect.gen(function* () {
     const { controller, writes } = yield* setup()
@@ -39,7 +39,7 @@ effectTest(
   })
 )
 for (const change of ["detach", "resume", "replace"]) {
-  effectTest(
+  virtualTest(
     `${change} during readiness discards stale delivery`,
     Effect.gen(function* () {
       const ready = yield* Deferred.make<void>()
@@ -59,7 +59,7 @@ for (const change of ["detach", "resume", "replace"]) {
     })
   )
 }
-effectTest(
+virtualTest(
   "cycles reject without changing binding",
   Effect.gen(function* () {
     const { controller } = yield* setup()
@@ -68,7 +68,7 @@ effectTest(
     assert.equal((yield* controller.status("source")).binding?.target.id, "target")
   })
 )
-effectTest(
+virtualTest(
   "busy receiver refuses before paste",
   Effect.gen(function* () {
     const { controller, writes } = yield* setup(() =>
@@ -82,7 +82,7 @@ effectTest(
 )
 for (const stage of ["paste", "enter"]) {
   for (const change of ["resume", "detach"]) {
-    effectTest(
+    virtualTest(
       `${change} during ${stage} retains Unknown`,
       Effect.gen(function* () {
         const atWrite = yield* Deferred.make<void>()
@@ -116,7 +116,7 @@ for (const stage of ["paste", "enter"]) {
     )
   }
 }
-effectTest(
+virtualTest(
   "start invalidates a stored candidate",
   Effect.gen(function* () {
     const { controller, writes } = yield* setup()
@@ -126,7 +126,7 @@ effectTest(
     assert.deepEqual(yield* Ref.get(writes), [])
   })
 )
-effectTest(
+virtualTest(
   "restart retains no registrations",
   Effect.gen(function* () {
     const { controller } = yield* setup()
@@ -140,7 +140,7 @@ effectTest(
     assert.equal((yield* controller.status("source")).result._tag, "Attached")
   })
 )
-effectTest(
+virtualTest(
   "two sources cannot occupy one target",
   Effect.gen(function* () {
     const ready = yield* Deferred.make<void>()
@@ -163,7 +163,7 @@ effectTest(
 )
 
 for (const id of ["constructor", "toString", "__proto__"]) {
-  effectTest(
+  virtualTest(
     `controller handles prototype-shaped ID ${id}`,
     Effect.gen(function* () {
       const { controller } = yield* setup()
@@ -178,7 +178,7 @@ for (const id of ["constructor", "toString", "__proto__"]) {
   )
 }
 
-effectTest(
+virtualTest(
   "a delayed Pi settlement cannot consume a later unconfirmed stop",
   Effect.gen(function* () {
     const writes = yield* Ref.make<readonly string[]>([])
@@ -201,7 +201,7 @@ effectTest(
 )
 
 for (const stage of ["ready", "paste", "enter"]) {
-  effectTest(
+  virtualTest(
     `interruption during ${stage} records the attempt and releases the writer`,
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>()
@@ -236,7 +236,7 @@ for (const stage of ["ready", "paste", "enter"]) {
     })
   )
 }
-effectTest(
+virtualTest(
   "a confirmed review allows one continuation and no replay",
   Effect.gen(function* () {
     const { controller, writes } = yield* setup()
@@ -260,7 +260,7 @@ effectTest(
   })
 )
 for (const action of ["detach", "working"]) {
-  effectTest(
+  virtualTest(
     `continuation rejects ${action} after review`,
     Effect.gen(function* () {
       const { controller, writes } = yield* setup()
@@ -277,7 +277,7 @@ for (const action of ["detach", "working"]) {
     })
   )
 }
-effectTest(
+virtualTest(
   "uncertain continuation consumes its review and never presses Enter after failed paste",
   Effect.gen(function* () {
     const writes: string[] = []
@@ -306,7 +306,7 @@ effectTest(
     assert.equal(writes.length, 3)
   })
 )
-effectTest(
+virtualTest(
   "initial assignment is attempted once without a synthetic prior worker turn",
   Effect.gen(function* () {
     const { controller, writes } = yield* setup()
@@ -318,7 +318,7 @@ effectTest(
     assert.equal((yield* Ref.get(writes)).length, 2)
   })
 )
-effectTest(
+virtualTest(
   "reconciliation cannot resurrect a consumed review",
   Effect.gen(function* () {
     const { controller, writes } = yield* setup()

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { Effect, Layer } from "effect"
-import { effectTest, eventually } from "./effect-test.js"
+import { virtualTest, eventually } from "./effect-test.js"
 import { IdentityError } from "../src/identity.js"
 import type { RegisteredInstance } from "../src/model.js"
 import { Observation } from "../src/observation.js"
@@ -27,7 +27,7 @@ const setup = (hooks: Parameters<typeof rexFixture>[0] = {}) =>
     yield* service.controller.attach("worker", "reviewer")
     const live = (instance: RegisteredInstance) =>
       rex.watchers.filter((watcher) => watcher.address.blockId === instance.address.blockId && !watcher.closed)
-    const report = (instance: RegisteredInstance, state: string, time: string) => {
+    const emit = (instance: RegisteredInstance, state: string, time: string) => {
       const row = record(state, time, instance.kind === "claude" ? "claude-code" : "codex")
       rex.statuses.set(instance.address.blockId, [row])
       const payload = {
@@ -36,12 +36,16 @@ const setup = (hooks: Parameters<typeof rexFixture>[0] = {}) =>
         payload: { id: "", record: row }
       }
       for (const watcher of live(instance)) watcher.receive({ payload: { event: { type: "block_event", payload } } })
-      return Effect.sleep("30 millis")
     }
+    const report = (instance: RegisteredInstance, state: string, time: string) =>
+      Effect.andThen(
+        Effect.sync(() => emit(instance, state, time)),
+        Effect.sleep("30 millis")
+      )
     const notices = () =>
       rex.requests.filter((row) => row.operation.type === "paste" && row.address.blockId === "block:reviewer").length
     const noticed = (count: number) => eventually(() => notices() >= count)
-    return { ...rex, service, live, report, noticed, notices }
+    return { ...rex, service, emit, live, report, noticed, notices }
   })
 const failingOnce = () => {
   const control = { fail: false }
@@ -58,7 +62,7 @@ const slowable = () => {
   return { control, verify: () => Effect.suspend(() => (control.slow ? Effect.sleep("100 millis") : Effect.void)) }
 }
 for (const instance of [worker, reviewer]) {
-  effectTest(
+  virtualTest(
     `one failed check at the ${instance.id}'s stop keeps the pair and its notice`,
     Effect.gen(function* () {
       const { control, verify } = failingOnce()
@@ -76,7 +80,7 @@ for (const instance of [worker, reviewer]) {
     })
   )
 }
-effectTest(
+virtualTest(
   "a reviewer turn that starts during the handoff only delays the notice",
   Effect.gen(function* () {
     const { control, verify } = slowable()
@@ -94,7 +98,7 @@ effectTest(
     assert.equal(notices(), 1)
   })
 )
-effectTest(
+virtualTest(
   "a stop reviewed while its notice was in flight is not announced later",
   Effect.gen(function* () {
     const { control, verify } = slowable()
@@ -111,7 +115,7 @@ effectTest(
     assert.equal(notices(), 0)
   })
 )
-effectTest(
+virtualTest(
   "a notice refused because of a draft arrives after the draft is gone",
   Effect.gen(function* () {
     const { captures, noticed, notices, report } = yield* setup()
@@ -127,7 +131,7 @@ effectTest(
     assert.equal(notices(), 1)
   })
 )
-effectTest(
+virtualTest(
   "two workers that stop together both reach their reviewer",
   Effect.gen(function* () {
     const { control, verify } = slowable()
@@ -144,7 +148,7 @@ effectTest(
     assert.equal(notices(), 2)
   })
 )
-effectTest(
+virtualTest(
   "a short Rex outage and repeated stream exits keep a quiet worker",
   Effect.gen(function* () {
     const { failures, live, service, statuses } = yield* setup()
@@ -166,7 +170,7 @@ effectTest(
   })
 )
 for (const ran of [true, false]) {
-  effectTest(
+  virtualTest(
     `a stream gap after a continuation ${ran ? "reports the turn it hid" : "without a turn stays quiet"}`,
     Effect.gen(function* () {
       const { live, noticed, notices, report, service, statuses } = yield* setup()
@@ -184,7 +188,7 @@ for (const ran of [true, false]) {
     })
   )
 }
-effectTest(
+virtualTest(
   "a draft typed during the last identity check is preserved",
   Effect.gen(function* () {
     let captured = false
@@ -205,7 +209,7 @@ effectTest(
     assert.ok(requests.every((row) => row.operation.type !== "paste"))
   })
 )
-effectTest(
+virtualTest(
   "a stop that overtakes a slower working reply is still reported",
   Effect.gen(function* () {
     const rex = rexFixture()
@@ -243,3 +247,89 @@ effectTest(
     assert.equal(pastes(), 1)
   })
 )
+const notice = "[nanny worker] Source stopped (unknown); task success is not implied. Read: nanny capture worker"
+// The reviewer starts a turn after the last look at its prompt and before the paste, so the text waits in the prompt.
+const overtaken = Effect.gen(function* () {
+  let arrive = () => {}
+  const lab = yield* setup({
+    request: (address, operation) => {
+      if (address.blockId === "block:reviewer" && operation.type === "paste") arrive()
+    },
+    verify: () => Effect.sleep("5 millis")
+  })
+  const enters = () =>
+    lab.requests.filter((row) => row.operation.type === "enter" && row.address.blockId === "block:reviewer").length
+  arrive = () => {
+    arrive = () => {}
+    lab.captures.set("block:reviewer", `❯ ${notice.slice(0, 60)}\n  ${notice.slice(60)}\n────`)
+    lab.emit(reviewer, "working", "3")
+  }
+  yield* lab.report(worker, "working", "1")
+  yield* lab.report(worker, "done", "2")
+  yield* lab.noticed(1)
+  yield* Effect.sleep("50 millis")
+  assert.equal(enters(), 0)
+  const { deferred, result } = yield* lab.service.controller.status("worker")
+  assert.equal(result._tag, "Withheld")
+  assert.equal(deferred?.outcome, "unknown")
+  const status = lab.service.controller.status("worker")
+  return { ...lab, enters, status }
+})
+const retried = Effect.sleep("3500 millis")
+virtualTest(
+  "a pasted notice whose Enter was withheld is submitted once when the reviewer is idle again",
+  Effect.gen(function* () {
+    const { captures, enters, notices, report, status } = yield* overtaken
+    yield* retried
+    assert.equal(enters(), 0)
+    yield* report(reviewer, "done", "4")
+    yield* eventually(() => enters() > 0)
+    captures.delete("block:reviewer")
+    yield* retried
+    assert.deepEqual([notices(), enters()], [1, 1])
+    assert.equal((yield* status).result._tag, "HandedOff")
+    // The next stop is an ordinary notice again.
+    yield* report(worker, "working", "5")
+    yield* report(worker, "done", "6")
+    yield* eventually(() => enters() > 1)
+    assert.deepEqual([notices(), enters()], [2, 2])
+  })
+)
+for (const [change, screen] of [
+  ["edited", `❯ ${notice} and more\n────`],
+  ["replaced", "❯ human draft\n────"],
+  ["submitted or deleted", "❯\n────"]
+] as const) {
+  virtualTest(
+    `a withheld notice that a person has ${change} is neither submitted nor sent again`,
+    Effect.gen(function* () {
+      const { captures, enters, notices, report, status } = yield* overtaken
+      captures.set("block:reviewer", screen)
+      yield* report(reviewer, "done", "4")
+      yield* retried
+      assert.deepEqual([notices(), enters()], [1, 0])
+      const { deferred, result } = yield* status
+      assert.equal(result._tag, change === "submitted or deleted" ? "Unknown" : "Failed")
+      assert.equal(deferred === undefined, change === "submitted or deleted")
+      captures.delete("block:reviewer")
+      yield* report(worker, "working", "5")
+      yield* report(worker, "done", "6")
+      yield* eventually(() => enters() > 0)
+      assert.deepEqual([notices(), enters()], [2, 1])
+    })
+  )
+}
+for (const change of ["resume", "detach", "review"] as const) {
+  virtualTest(
+    `${change} cancels a withheld notice`,
+    Effect.gen(function* () {
+      const { enters, notices, report, service } = yield* overtaken
+      if (change === "resume") yield* report(worker, "working", "5")
+      else if (change === "detach") yield* service.controller.detach("worker")
+      else yield* service.controller.review("worker")
+      yield* report(reviewer, "done", "6")
+      yield* retried
+      assert.deepEqual([notices(), enters()], [1, 0])
+    })
+  )
+}

@@ -4,6 +4,7 @@ import { CliError } from "effect/cli"
 import { CliPlatform } from "./cli-platform.js"
 import { runNanny } from "./commands.js"
 import { explain } from "./explain.js"
+import { traced } from "./trace.js"
 const argumentOffset = 2
 const fail = (message: string) =>
   Effect.sync(() => {
@@ -11,7 +12,9 @@ const fail = (message: string) =>
     process.exitCode = 1
   })
 Effect.runFork(
-  runNanny(process.argv.slice(argumentOffset)).pipe(
+  traced(
+    Effect.withSpan(runNanny(process.argv.slice(argumentOffset)), `nanny ${process.argv[argumentOffset] ?? ""}`)
+  ).pipe(
     Effect.provide(CliPlatform),
     Effect.catch((error) => {
       // The CLI module has already printed the help and the parse errors.

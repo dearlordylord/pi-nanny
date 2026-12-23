@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { check, controllerPid, entries, env, hostAgent, installNanny, nanny, notices, pane, review, rex, root, run, runLab, startReviewer, startRex, turns, until } from "./lab.mjs"
+import { check, controllerPid, entries, env, hostAgent, installNanny, nanny, notices, pane, review, rex, root, run, runLab, startReviewer, startRex, submit, turns, until } from "./lab.mjs"
 // Offline acceptance of a native reviewer and a native worker on the machine that runs this script.
 const workerLog = join(root, "worker.log")
 const count = { agents: 2, second: 2 }
@@ -62,6 +62,23 @@ const scenario = () => {
     assert.equal(review(codexReviewer, `echo 'Still unmet.' | nanny continue ${claudeId} ${token}`).code, 0)
     until("second Claude stop", () => notices(codexReviewer.log).length === count.second)
     assert.equal(turns(entries(claudeWorker.log)).length, count.second)
+  })
+  check("a notice overtaken by the reviewer's own turn is submitted once when that turn ends", () => {
+    const log = join(root, "overtaken.log")
+    env.FAKE_LOG = log
+    env.FAKE_OVERTAKE = "1"
+    const second = pane("host", "overtaken-reviewer", [join(root, "host", "claude")])
+    delete env.FAKE_OVERTAKE
+    until("pane", () => run(nanny, ["targets"]).stdout.includes("overtaken-reviewer"))
+    const result = review({ ...second, log }, `nanny supervise --worker direct --goal ${goal} --rebind`)
+    assert.equal(result.code, 0, result.text)
+    submit(worker, "continue")
+    until("overtaken notice", () => entries(log).some((entry) => entry.kind === "overtaken"))
+    until("withheld Enter", () => run(nanny, ["status", id.worker]).stdout.includes('"_tag":"Withheld"'))
+    assert.equal(notices(log).length, 0)
+    until("completed notice", () => notices(log).length === 1)
+    submit(worker, "continue")
+    until("next notice", () => notices(log).length === count.second)
   })
   check("a closed worker pane loses its registration", () => {
     rex("block", "close", "-s", worker.block, worker.block)

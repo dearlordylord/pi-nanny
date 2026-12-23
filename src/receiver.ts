@@ -24,6 +24,19 @@ export function emptyComposer(screen: string, kind: Kind): boolean {
   if (!/^[-─]+$/u.test(tail[0] ?? "")) return kind === "codex" && compactCodexFooter(tail)
   return tail.slice(1).every((line) => knownFooter(line, kind))
 }
+// Terminals wrap a long prompt, so spacing is ignored. Everything else must match.
+export function composerHolds(screen: string, kind: Kind, text: string): boolean {
+  const lines = screen.split(/\r?\n/u)
+  const start = lines.findLastIndex((line) => /^\s*[›❯]/u.test(line))
+  const wanted = text.replace(/\s+/gu, "")
+  let held = ""
+  for (let end = start; start >= 0 && end < lines.length && held.length < wanted.length; end++) {
+    held += (lines[end] ?? "").replace(/^\s*[›❯]/u, "").replace(/\s+/gu, "")
+    const rest = [kind === "codex" ? "› Ask Codex to do anything" : "❯", ...lines.slice(end + 1)]
+    if (held === wanted) return emptyComposer(rest.join("\n"), kind)
+  }
+  return false
+}
 const pasteStart = "\u001b[200~"
 const pasteEnd = "\u001b[201~"
 export class ReceiverError extends Data.TaggedError("ReceiverError")<{ readonly message: string }> {}

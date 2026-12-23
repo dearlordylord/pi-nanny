@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { Effect, Result } from "effect"
-import { effectTest, eventually } from "./effect-test.js"
+import { virtualTest, eventually } from "./effect-test.js"
 import { IdentityError } from "../src/identity.js"
 import type { RegisteredInstance } from "../src/model.js"
 import { register } from "../src/pairing.js"
@@ -58,7 +58,7 @@ const setup = Effect.gen(function* () {
   return { service, report, work, notices, bound, gone }
 })
 for (const role of ["worker", "reviewer"] as const) {
-  effectTest(
+  virtualTest(
     `a repeated SessionStart of the ${role} keeps supervision through the next stop`,
     Effect.gen(function* () {
       const { bound, notices, service, work } = yield* setup
@@ -74,7 +74,7 @@ for (const role of ["worker", "reviewer"] as const) {
       assert.equal(notices(), 1)
     })
   )
-  effectTest(
+  virtualTest(
     `a repeated SessionStart of the ${role} keeps a stop that waits for a busy reviewer`,
     Effect.gen(function* () {
       const { notices, report, service, work } = yield* setup
@@ -96,7 +96,7 @@ for (const role of ["worker", "reviewer"] as const) {
     "changed conversation": { ...original, logicalSessionId: "another-conversation" }
   }
   for (const [change, replacement] of Object.entries(replacements)) {
-    effectTest(
+    virtualTest(
       `a ${change} under the ${role}'s ID inherits neither the pair nor a waiting stop`,
       Effect.gen(function* () {
         const { bound, gone, notices, report, service, work } = yield* setup
@@ -122,7 +122,7 @@ for (const role of ["worker", "reviewer"] as const) {
       })
     )
   }
-  effectTest(
+  virtualTest(
     `a repeated SessionStart of the ${role} does not undo a detach`,
     Effect.gen(function* () {
       const { bound, notices, service, work } = yield* setup
@@ -139,7 +139,7 @@ for (const role of ["worker", "reviewer"] as const) {
     })
   )
 }
-effectTest(
+virtualTest(
   "a worker enrolled by setup and then by its own hooks reports one stop once",
   Effect.gen(function* () {
     const { bound, notices, report, service } = yield* setup

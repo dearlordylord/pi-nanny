@@ -62,7 +62,7 @@ The package is private and has no npm release. See [installation](docs/setup.md#
 
 A notification can start a supervisor turn and consume its normal model usage. A stopped worker may have failed or been interrupted. RoboNanny does not judge whether the task succeeded.
 
-The receiver must be idle with an empty, recognized prompt. A notification refused because the supervisor is busy or has a draft is delivered once it is ready, unless the worker resumed or the supervisor has already reviewed that stop. Input that may have been partly written is never repeated. Terminal input is a best-effort handoff, so a successful write does not confirm that the receiving agent processed it.
+The receiver must be idle with an empty, recognized prompt. A notification refused because the supervisor is busy or has a draft is delivered once it is ready, unless the worker resumed or the supervisor has already reviewed that stop. If the supervisor starts a turn just as the text arrives, RoboNanny sends the missing Enter later, provided that the prompt still holds exactly that text. Input that may have been partly written is never repeated. Terminal input is a best-effort handoff, so a successful write does not confirm that the receiving agent processed it.
 
 Registrations stay in memory. Repeating the setup command restores a pair after a controller restart. RoboNanny does not launch agents.
 

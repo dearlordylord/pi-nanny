@@ -2,6 +2,7 @@ import { spawn } from "node:child_process"
 import { appendFileSync } from "node:fs"
 import { basename } from "node:path"
 // Scripted stand-in for an agent TUI. It reports status, draws a composer and logs submitted turns.
+// With FAKE_OVERTAKE, a turn of its own starts just as the first notice is pasted.
 // A turn that starts with "!" runs as a shell child, like an agent's own shell tool.
 const claude = basename(process.execPath).startsWith("claude")
 const app = claude ? "claude-code" : "codex"
@@ -11,6 +12,8 @@ const pasteStart = "\u001b[200~"
 const pasteEnd = "\u001b[201~"
 let composer = ""
 let busy = false
+let overtake = process.env["FAKE_OVERTAKE"] !== undefined
+const overtakenTurn = 2500
 const status = (state: string) => process.stdout.write(`\u001b]7501;state=${state}:app=${app}\u001b\\`)
 const draw = () => {
   const prompt = claude ? `❯ ${composer}`.trim() : `› ${composer === "" ? "Ask Codex to do anything" : composer}`
@@ -54,6 +57,13 @@ process.stdin.on("data", (chunk) => {
       if (key === "\r") submit()
       else composer = key === "\u007f" ? composer.slice(0, composer.length - 1) : composer + key
     }
+  }
+  if (overtake && composer.startsWith("[nanny ")) {
+    overtake = false
+    busy = true
+    status("working")
+    record("overtaken", composer)
+    setTimeout(finish, overtakenTurn)
   }
   draw()
 })

@@ -192,6 +192,7 @@ export function serve(port: number, service: Service) {
   return Effect.gen(function* () {
     const instanceId = randomUUID()
     const scope = yield* Effect.scope
+    const run = Effect.runForkWith(yield* Effect.context())
     const server = createServer((request, response) => {
       const handle = Effect.gen(function* () {
         response.setHeader("Content-Type", "application/json")
@@ -220,7 +221,7 @@ export function serve(port: number, service: Service) {
               })
         )
       )
-      Effect.runFork(Effect.forkIn(handle, scope))
+      run(Effect.forkIn(handle, scope))
     })
     server.requestTimeout = requestTimeout
     server.headersTimeout = 5000

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { Effect, Result } from "effect"
-import { effectTest } from "./effect-test.js"
+import { virtualTest } from "./effect-test.js"
 import { enroll, register } from "../src/pairing.js"
 import { rexFixture } from "./rex-fixture.js"
 import type { RegisteredInstance } from "../src/model.js"
@@ -18,7 +18,7 @@ const reviewer: RegisteredInstance = {
   logicalSessionId: "review",
   address: { ...worker.address, blockId: "reviewer-block" }
 }
-effectTest(
+virtualTest(
   "repeat enrollment preserves binding and registration",
   Effect.gen(function* () {
     const fixture = rexFixture()
@@ -32,7 +32,7 @@ effectTest(
     assert.equal(fixture.watchers.length, 2)
   })
 )
-effectTest(
+virtualTest(
   "discovery keeps the registration and binding that runtime hooks created",
   Effect.gen(function* () {
     const fixture = rexFixture()
@@ -51,7 +51,7 @@ effectTest(
     )
   })
 )
-effectTest(
+virtualTest(
   "reconciliation exposes an early stop without notifying a busy reviewer",
   Effect.gen(function* () {
     const fixture = rexFixture()
@@ -71,7 +71,7 @@ effectTest(
   })
 )
 for (const who of ["worker", "reviewer"]) {
-  effectTest(
+  virtualTest(
     `a hook that registers the enrolled ${who} again keeps the pair`,
     Effect.gen(function* () {
       const fixture = rexFixture()

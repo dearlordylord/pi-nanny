@@ -19,6 +19,7 @@ export function detached(state: SourceState): SourceState {
     candidate: undefined,
     deferred: undefined,
     reviewed: undefined,
+    withheld: undefined,
     result: { _tag: "Detached" }
   }
 }

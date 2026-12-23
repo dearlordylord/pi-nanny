@@ -24,10 +24,12 @@ export const makeRexObservation = Effect.gen(function* () {
   const rex = yield* Rex
   const identity = yield* Identity
   const scope = yield* Effect.scope
+  // Events arrive outside any fiber. Their work keeps this clock and tracer.
+  const run = Effect.runForkWith(yield* Effect.context())
   const activity = (instance: RegisteredInstance) =>
     Effect.map(statusRecords(instance, rex), (records) => (records.length === 1 ? records[0] : undefined))
   const launch = (effect: Effect.Effect<void>) => {
-    Effect.runFork(Effect.forkIn(effect, scope))
+    run(Effect.forkIn(effect, scope))
   }
   const follow = (instance: RegisteredInstance, receive: (event: ObservationEvent) => void, lost: () => void) =>
     Effect.gen(function* () {

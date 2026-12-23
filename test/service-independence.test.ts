@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { Effect, Layer, Result } from "effect"
-import { effectTest, eventually } from "./effect-test.js"
+import { virtualTest, eventually } from "./effect-test.js"
 import { Delivery, DeliveryError } from "../src/delivery.js"
 import { isTerminal } from "../src/model.js"
 import type { Participant, RegisteredInstance } from "../src/model.js"
@@ -59,7 +59,9 @@ function substituteDelivery() {
         yield* confirm
         yield* started
         sent.push({ to: participant.id, text })
-      })
+      }),
+    holds: () => Effect.succeed(false),
+    finish: () => Effect.fail(new DeliveryError({ operation: "finish", cause: "nothing was withheld" }))
   })
   return { layer, sent, refuse }
 }
@@ -71,7 +73,7 @@ const start = (services: Layer.Layer<Observation | Delivery>) =>
     yield* service.controller.attach(worker.id, reviewer.id)
     return service
   })
-effectTest(
+virtualTest(
   "the whole workflow runs on two substitutes",
   Effect.gen(function* () {
     const observation = substituteObservation()
@@ -91,7 +93,7 @@ effectTest(
     assert.equal(yield* service.capture(worker.id), "evidence of worker")
   })
 )
-effectTest(
+virtualTest(
   "Rex delivery works with a substitute observer",
   Effect.gen(function* () {
     const observation = substituteObservation()
@@ -116,7 +118,7 @@ effectTest(
     assert.equal(rex.watchers.length, 0)
   })
 )
-effectTest(
+virtualTest(
   "Rex observation works with a substitute delivery and writes nothing to a terminal",
   Effect.gen(function* () {
     const delivery = substituteDelivery()
@@ -140,7 +142,7 @@ effectTest(
     assert.ok(rex.requests.every((row) => !["paste", "enter"].includes(row.operation.type)))
   })
 )
-effectTest(
+virtualTest(
   "a lost worker observation blocks delivery even when the route is healthy",
   Effect.gen(function* () {
     const observation = substituteObservation()

@@ -64,6 +64,7 @@ Ask the user when the goal itself needs to change, or when consecutive reviews s
 - A refusal sends nothing. A draft in the worker's prompt belongs to a person, so leave it. Try again after it is gone, with the same review if the worker has not run since.
 - `HandedOff` means the text and Enter reached the terminal.
 - `Unknown` means that part of the input may have arrived. Never send it again, and do not press Enter for it. Look at the pane and wait for the worker's next stop.
+- `Withheld` means that a notification reached your prompt but Enter was not sent, because something else happened first. RoboNanny sends that Enter once you are idle and the prompt still holds exactly that text. After `nanny detach`, delete leftover text yourself.
 - `Worker is observation-only` means there is no verified way to send input. See [below](#observe-a-daemon-backed-codex-thread).
 
 ## Recover

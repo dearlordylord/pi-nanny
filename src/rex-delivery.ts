@@ -3,7 +3,7 @@ import { Delivery, DeliveryError, terminalDelivery } from "./delivery.js"
 import { Identity } from "./identity.js"
 import { isTerminal } from "./model.js"
 import type { Participant, RegisteredInstance } from "./model.js"
-import { bracketedPaste, emptyComposer } from "./receiver.js"
+import { bracketedPaste, composerHolds, emptyComposer } from "./receiver.js"
 import { Rex } from "./rex.js"
 import type { RexApi } from "./rex.js"
 import { statusRecords } from "./runtime.js"
@@ -19,14 +19,23 @@ const terminal = <A, E>(
     : Effect.fail(
         new DeliveryError({ operation, cause: new RouteError({ message: "Observed thread has no terminal route" }) })
       )
-const ready = Effect.fn("ready")(function* (instance: RegisteredInstance, rex: RexApi) {
+const idleScreen = Effect.fn("idleScreen")(function* (instance: RegisteredInstance, rex: RexApi) {
   if (instance.kind === "pi") return yield* new RouteError({ message: "Pi is not a receiver" })
   const records = yield* statusRecords(instance, rex)
   if (records.length !== 1 || !["done", "idle"].includes(records[0]?.state ?? ""))
     return yield* new RouteError({ message: "Receiver is busy or has no qualified root status" })
-  const screen = yield* rex.request(instance.address, { type: "capture" })
-  if (!emptyComposer(screen, instance.kind))
+  return { screen: yield* rex.request(instance.address, { type: "capture" }), kind: instance.kind }
+})
+const ready = Effect.fn("ready")(function* (instance: RegisteredInstance, rex: RexApi) {
+  const { kind, screen } = yield* idleScreen(instance, rex)
+  if (!emptyComposer(screen, kind))
     return yield* new RouteError({ message: "Receiver has a draft or unsupported composer" })
+})
+const holds = Effect.fn("holds")(function* (instance: RegisteredInstance, rex: RexApi, text: string) {
+  const { kind, screen } = yield* idleScreen(instance, rex)
+  if (composerHolds(screen, kind, text)) return true
+  if (emptyComposer(screen, kind)) return false
+  return yield* new RouteError({ message: "Receiver has a draft beside or instead of the pasted notification" })
 })
 const paste = Effect.fn("paste")(function* (instance: RegisteredInstance, rex: RexApi, text: string) {
   const data = yield* bracketedPaste(text)
@@ -43,6 +52,7 @@ export const RexDeliveryLive = Layer.effect(
       route: (participant) => (isTerminal(participant) ? participant.address.blockId : undefined),
       verify: (participant) => terminal("verify", participant, identity.verify),
       ready: (participant) => terminal("ready", participant, (instance) => ready(instance, rex)),
+      holds: (participant, text) => terminal("holds", participant, (instance) => holds(instance, rex, text)),
       paste: (participant, text) => terminal("paste", participant, (instance) => paste(instance, rex, text)),
       enter: (participant) =>
         terminal("enter", participant, (instance) =>

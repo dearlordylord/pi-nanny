@@ -23,6 +23,8 @@ export const makeService = Effect.gen(function* () {
   const observation = yield* Observation
   const delivery = yield* Delivery
   const scope = yield* Effect.scope
+  // Events arrive outside any fiber. Their work keeps this clock and tracer.
+  const run = Effect.runForkWith(yield* Effect.context())
   const controller = yield* makeController({ observation, delivery }, randomUUID())
   const entries = yield* Ref.make<Readonly<Record<string, Listener>>>({})
   const locks = yield* Ref.make<readonly string[]>([])
@@ -84,7 +86,7 @@ export const makeService = Effect.gen(function* () {
       if (outcome !== undefined) yield* confirmStop(entry, activity, yield* controller.status(id), outcome)
     })
   const launch = (effect: Effect.Effect<void, unknown>) => {
-    Effect.runFork(Effect.forkIn(effect, scope))
+    run(Effect.forkIn(effect, scope))
   }
   // A thread outlives outages of its server, so only its removal ends the observation.
   const follow = (entry: Listener, event: ObservationEvent) =>

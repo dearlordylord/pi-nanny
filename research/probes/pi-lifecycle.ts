@@ -80,6 +80,7 @@ function observe(scenario: Scenario, root: string) {
         route: (participant) => participant.id,
         verify: () => Effect.void,
         ready: () => Effect.void,
+        holds: () => Effect.succeed(false),
         enter: () => Effect.void,
         paste: (_target, data) =>
           Effect.sync(() => {
