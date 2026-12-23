@@ -32,7 +32,7 @@ The controller supports native Mac agents and Docker agents in Rex panes on that
 
 RoboNanny started as a way to bring back the `/goal` workflow from Codex's Astra sessions and use it with every supported worker. It uses a separate supervising agent in Rex to check the work and decide what remains.
 
-The goal lives in the supervisor's instructions. RoboNanny sends the stop prompt that starts each check. See [how to give the supervisor a goal](docs/setup.md#give-the-supervisor-a-goal).
+The goal lives in the supervisor's instructions. RoboNanny sends the stop prompt that starts each check. See [how to give the supervisor a goal](docs/setup.md#give-the-supervisor-a-goal). [Supervision timelines](docs/supervision-timelines.md) shows who sends each message and what happens when a worker has subagents.
 
 ## Build from source
 

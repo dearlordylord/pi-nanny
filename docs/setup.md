@@ -159,6 +159,8 @@ The supervisor keeps the goal in its own context and uses its normal Rex tools t
 
 This workflow applies to Pi, Codex CLI, and Claude Code workers. Codex CLI or Claude Code can be the supervisor.
 
+[Supervision timelines](supervision-timelines.md) shows the order of messages, including for workers with subagents and for long research runs.
+
 ## Attach and inspect
 
 Start or resume each agent so its registration hook runs. Then attach the source to the receiver:
