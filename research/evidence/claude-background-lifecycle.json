@@ -126,6 +126,7 @@
   "noticeDuringRun": {
     "supervisorReply": "Completion is pending. No instruction sent.",
     "secondNoticeAfterWakeTurn": true,
+    "secondReplySummary": "Reported that the three-run budget was exceeded by a separately requested fourth run, and declined to certify compliance. The test had requested that run.",
     "trials": 1
   },
   "compaction": {
@@ -142,8 +143,10 @@
   "limitations": [
     "Small samples on one version of each program. Claude Code does not document when a background shell command leaves the root status at done.",
     "One notice was refused although the Codex prompt was empty. See https://github.com/dearlordylord/robonanny/issues/7.",
+    "One notice was refused because a new Claude supervisor showed its suggested prompt. See https://github.com/dearlordylord/robonanny/issues/12.",
+    "The supervised fixture did not cover an agent that loops on its own, a blocked agent, a user stop, or a time limit.",
     "An endless background command produced no notice while it ran. See https://github.com/dearlordylord/robonanny/issues/8.",
     "After each of 7 handoffs, the top-level result in nanny status stayed Attached. See https://github.com/dearlordylord/robonanny/issues/9.",
-    "Compaction in Codex was not tested. See https://github.com/dearlordylord/robonanny/issues/10."
+    "The compaction trials used a manual /compact in a Claude worker. Automatic compaction, a compacting supervisor, and Codex were not tested. See https://github.com/dearlordylord/robonanny/issues/10."
   ]
 }

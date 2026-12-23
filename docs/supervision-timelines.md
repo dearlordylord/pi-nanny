@@ -101,7 +101,7 @@ A notice is one attempt. If it fails, RoboNanny does not wake the supervisor for
 | Claude resumes, you detach, or Rex fails after the paste begins | `Unknown`. The text may be in Codex's prompt. Clear it, because leftover text blocks later notices. |
 | Either agent registers again | The attachment is gone. Run `nanny attach` again. |
 
-The controller does not retry, because [a second attempt could start the supervisor twice](decisions.md). To see what happened, run `nanny status worker` and read two fields. `lastAttempt.result` has the outcome of the last notice that the controller tried to send. The top-level `result` shows a refusal because another notice was being typed. It [can also still say `Attached`](https://github.com/dearlordylord/robonanny/issues/9) after a notice was sent.
+The controller does not retry, because [a second attempt could start the supervisor twice](decisions.md). To see what happened, run `nanny status worker` and read two fields. `lastAttempt.result` has the outcome of the last notice that the controller tried to send. The top-level `result` shows a refusal because another notice was being typed. It [can also be out of date](https://github.com/dearlordylord/robonanny/issues/9) after a notice was sent.
 
 Two habits prevent most failures:
 
@@ -172,7 +172,7 @@ Three conditions limit this case:
 
 ## A supervisor for Karpathy's autoresearch
 
-**This is a proposed workflow.** It has not been run with real training. The messages were tested with a script that sleeps and prints a made-up score, under a budget of three runs.
+**This is a proposed workflow.** It has not been run with real training. The notices, the next-run instructions, and the stop at the budget were tested with a script that sleeps and prints a made-up score, under a budget of three runs. The supervisor asked for each run. An agent that loops on its own, a blocked agent, and a time limit were not tested.
 
 [Autoresearch](https://github.com/karpathy/autoresearch/tree/228791fb499afffb54b46200aca536f79142f117) gives one agent a small language model to improve. Its [program.md](https://github.com/karpathy/autoresearch/blob/228791fb499afffb54b46200aca536f79142f117/program.md) sets this loop:
 
