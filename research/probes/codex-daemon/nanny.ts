@@ -10,6 +10,7 @@ import { mac, run } from "./host.js"
 import type { Host } from "./host.js"
 
 const supervisor = "supervisor"
+export const quiet = "4 seconds"
 const Status = Schema.fromJsonString(
   Schema.Struct({
     result: Schema.Struct({
@@ -20,9 +21,8 @@ const Status = Schema.fromJsonString(
   })
 )
 
-/** What a paste tells the supervisor. Anything but the promised notice is kept as it came. */
-function notice(paste: string) {
-  const text = stripVTControlCharacters(paste)
+export function notice(received: string) {
+  const text = stripVTControlCharacters(received)
   const [, source, outcome] = /^\[nanny (\S+)\] Source stopped \((\w+)\).* nanny capture \1$/u.exec(text) ?? []
   return source === undefined ? text : `${source} ${outcome}`
 }
@@ -71,7 +71,7 @@ export const makeNanny = Effect.gen(function* () {
     status,
     receiver,
     nothingMore,
-    attach: (id: string) => cli("attach", id, supervisor),
+    attach: (id: string, target = supervisor) => cli("attach", id, target),
     receives: (id: string, outcome: string) =>
       Effect.gen(function* () {
         expected = [...expected, `${id} ${outcome}`, "enter"]

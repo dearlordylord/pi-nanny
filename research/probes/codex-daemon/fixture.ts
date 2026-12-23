@@ -11,22 +11,40 @@ const Step = Schema.Union([
   Schema.TaggedStruct("Call", { name: Schema.String, arguments: Schema.Unknown, text: Schema.String })
 ])
 export type Step = typeof Step.Type
+export const say: Step = { _tag: "Say", text: "done" }
+export const hold: Step = { _tag: "Hold", text: "done at last" }
+export const shell = (cmd: string, options: object = {}): Step => ({
+  _tag: "Call",
+  name: "exec_command",
+  arguments: { cmd, ...options },
+  text: "the command finished"
+})
 
 const Prompt = Schema.Struct({
   role: Schema.Literal("user"),
   content: Schema.Tuple([Schema.Struct({ text: Schema.fromJsonString(Step) })])
 })
+const Notice = Schema.Struct({
+  role: Schema.Literal("user"),
+  content: Schema.Tuple([Schema.Struct({ text: Schema.String.check(Schema.isPattern(/^\[nanny /u)) })])
+})
+const isNotice = Schema.is(Notice)
 const CallOutput = Schema.Struct({ type: Schema.Literal("function_call_output") })
 const ModelRequest = Schema.fromJsonString(Schema.Struct({ input: Schema.Array(Schema.Unknown) }))
+
+const readNotice: Step = { _tag: "Say", text: "the supervisor read the notice" }
 
 /** The scripted prompt of the current turn, and whether the call it asked for already ran. */
 function currentStep(body: string) {
   const input = Schema.decodeUnknownOption(ModelRequest)(body).pipe(
     Option.match({ onNone: () => [], onSome: (request) => request.input })
   )
-  const index = input.findLastIndex((item) => Option.isSome(Schema.decodeUnknownOption(Prompt)(item)))
+  const index = input.findLastIndex((item) => isNotice(item) || Option.isSome(Schema.decodeUnknownOption(Prompt)(item)))
   return {
-    step: Schema.decodeUnknownOption(Prompt)(input[index]).pipe(Option.map((prompt) => prompt.content[0].text)),
+    notices: input.flatMap((item) => (isNotice(item) ? [item.content[0].text] : [])),
+    step: isNotice(input[index])
+      ? Option.some(readNotice)
+      : Schema.decodeUnknownOption(Prompt)(input[index]).pipe(Option.map((prompt) => prompt.content[0].text)),
     called: input.slice(index + 1).some((item) => Option.isSome(Schema.decodeUnknownOption(CallOutput)(item)))
   }
 }
@@ -63,9 +81,11 @@ export const makeFixture = Effect.gen(function* () {
   const requests: { readonly userAgent: string | undefined; readonly originator: unknown }[] = []
   const outside: string[] = []
   const held = new Set<() => void>()
+  let supervisorNotices: readonly string[] = []
   const answer = (body: string, response: ServerResponse) => {
     const id = String(requests.length)
-    const { called, step } = currentStep(body)
+    const { called, notices, step } = currentStep(body)
+    if (notices.length > 0) supervisorNotices = notices
     if (Option.isNone(step)) return refuse(response, "The fixture found no scripted prompt")
     const say = (text: string) => stream(response, id, message(id, text))
     switch (step.value._tag) {
@@ -108,6 +128,7 @@ export const makeFixture = Effect.gen(function* () {
     port,
     requests,
     outside,
+    notices: Effect.sync(() => supervisorNotices),
     holds: (count: number) =>
       eventually(
         "held turn",

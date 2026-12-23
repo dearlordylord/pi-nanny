@@ -3,26 +3,17 @@ import { writeFile } from "node:fs/promises"
 import { parseArgs } from "node:util"
 import { eventually, expectEqual } from "./codex-daemon/check.js"
 import { makeDaemon } from "./codex-daemon/daemon.js"
-import { makeFixture } from "./codex-daemon/fixture.js"
+import { hold, makeFixture, say, shell } from "./codex-daemon/fixture.js"
 import type { Step } from "./codex-daemon/fixture.js"
 import { gone, mac, makeHost, run, write } from "./codex-daemon/host.js"
 import type { Host } from "./codex-daemon/host.js"
-import { installCli, makeNanny } from "./codex-daemon/nanny.js"
+import { installCli, makeNanny, quiet } from "./codex-daemon/nanny.js"
 import { connectOwner } from "./codex-daemon/owner.js"
+import { superviseFromThread } from "./codex-daemon/supervisor.js"
 
 const ownerName = "codex-tui"
-/** Longer than the controller takes to accept an interruption that Codex left without a recorded end. */
-const quiet = "4 seconds"
 const jsonIndent = 2
 const restricted = { approvalPolicy: "on-request", sandboxPolicy: { type: "readOnly" } }
-const say: Step = { _tag: "Say", text: "done" }
-const hold: Step = { _tag: "Hold", text: "done at last" }
-const shell = (cmd: string, options: object = {}): Step => ({
-  _tag: "Call",
-  name: "exec_command",
-  arguments: { cmd, ...options },
-  text: "the command finished"
-})
 const askUser: Step = {
   _tag: "Call",
   name: "request_user_input",
@@ -74,13 +65,13 @@ const qualify = Effect.fn("qualify")(function* (host: Host) {
       nanny.status(id).pipe(Effect.map(({ result }) => (tags.includes(result._tag) ? result : undefined)))
     )
 
-  yield* scenario(
+  const cli = yield* scenario(
     "two workers enroll themselves from their own threads",
     Effect.gen(function* () {
-      const cli = yield* installCli(host)
+      const installed = yield* installCli(host)
       for (const [id, thread] of Object.entries(threads)) {
         yield* write(host, `${work}/${id}.json`, JSON.stringify({ id, kind: "codex", daemon: daemon.endpoint }))
-        yield* turn(first, thread, shell(`${cli} enroll ${work}/${id}.json`), "completed")
+        yield* turn(first, thread, shell(`${installed} enroll ${work}/${id}.json`), "completed")
         yield* expectEqual(`thread of ${id}`, (yield* nanny.status(id)).instance.threadId, thread)
         yield* eventually(
           `end of the enrollment turn of ${id}`,
@@ -89,6 +80,7 @@ const qualify = Effect.fn("qualify")(function* (host: Host) {
         yield* nanny.attach(id)
       }
       yield* expectEqual("observed", yield* daemon.link.observed, true)
+      return installed
     })
   )
   yield* scenario(
@@ -203,6 +195,8 @@ const qualify = Effect.fn("qualify")(function* (host: Host) {
       yield* nanny.receives("a", "completed")
     })
   )
+  yield* superviseFromThread({ cli, daemon, fixture, host, nanny, owner: first, scenario, work, workers: threads })
+  for (const id of Object.keys(threads)) yield* nanny.attach(id)
   const second = yield* scenario(
     "a daemon killed in mid-turn is reported as one interruption, and the resumed thread is followed",
     Effect.gen(function* () {
