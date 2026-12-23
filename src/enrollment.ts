@@ -2,8 +2,8 @@ import { readFile as readFileCallback, readlink as readlinkCallback } from "node
 import { Data, Effect, Schema } from "effect"
 import { client } from "./http.js"
 import { AgentKind, InstanceId, RexAddress, RegisteredInstance } from "./model.js"
-import { nativeSnapshot, qualifiedAgent } from "./identity.js"
-import { command } from "./transport.js"
+import { nativeSnapshot } from "./identity.js"
+import { findAncestor, inspectProcess } from "./process-tree.js"
 class EnrollmentError extends Data.TaggedError("EnrollmentError")<{ readonly message: string }> {}
 
 const readFile = (path: string, encoding: "utf8") =>
@@ -19,7 +19,8 @@ const Config = Schema.Struct({
   id: InstanceId,
   kind: AgentKind,
   address: RexAddress,
-  containerId: Schema.optional(Schema.String)
+  containerId: Schema.optional(Schema.String),
+  logicalSessionId: Schema.optional(Schema.String)
 })
 const Hook = Schema.Struct({
   hook_event_name: Schema.String,
@@ -32,21 +33,13 @@ export const nativeIdentity = Effect.fn("nativeIdentity")(function* (pid: number
   const current = yield* nativeSnapshot(pid)
   return { _tag: "Native" as const, pid, start: current.start, executable: current.executable, tty: current.tty }
 })
-const ancestor = Effect.fn("ancestor")(function* (kind: string, parentPid: number) {
-  let pid = parentPid
-  const seen = new Set<number>()
-  while (pid > 1 && !seen.has(pid)) {
-    seen.add(pid)
-    const args = (yield* command("ps", ["-p", String(pid), "-o", "args="])).trim()
-    const executable = args.split(/\s+/u)[0] ?? ""
-    if (qualifiedAgent(kind, executable, args)) return pid
-    pid = Number((yield* command("ps", ["-p", String(pid), "-o", "ppid="])).trim())
-  }
-  return yield* Effect.fail(new EnrollmentError({ message: "No qualified agent ancestor" }))
+export const ancestor = Effect.fn("ancestor")(function* (kind: string, parentPid: number) {
+  return (yield* findAncestor([kind], parentPid, inspectProcess)).pid
 })
 export const runtimeHook = Effect.fn("runtimeHook")(function* (configPath: string, raw: unknown) {
   const config = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Config))(yield* readFile(configPath, "utf8"))
   const hook = yield* Schema.decodeUnknownEffect(Hook)(raw)
+  if (!selectedSession(config.logicalSessionId, hook.session_id)) return
   const attribution = {
     sessionId: hook.session_id,
     transcriptPath: hook.transcript_path,
@@ -135,3 +128,7 @@ export const renewPi = Effect.fn("renewPi")(function* (
   )(response)).result.instance
   return yield* enrollPiInstance(instance, enrollmentRevision, enrollmentEpoch)
 })
+
+export function selectedSession(expected: string | undefined, actual: string) {
+  return expected === undefined || expected === actual
+}

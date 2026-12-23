@@ -1,4 +1,4 @@
-import { containerHelper } from "../src/container-helper.js"
+import { writeMarker } from "../src/container-helper.js"
 import assert from "node:assert/strict"
 import { effectTest } from "./effect-test.js"
 import { Effect, Exit } from "effect"
@@ -55,13 +55,11 @@ effectTest(
 effectTest(
   "container helper rejects arbitrary terminal input and invalid process paths",
   Effect.gen(function* () {
-    for (const args of [
-      ["inspect", "../1"],
-      ["mark", "/tmp/terminal", "hello"],
-      ["mark", "/dev/pts/1", "hello"],
-      ["paste", "/dev/pts/1", "hello"]
-    ]) {
-      assert.ok(Exit.isFailure(yield* Effect.exit(containerHelper(args))))
-    }
+    for (const [tty, nonce] of [
+      ["/tmp/terminal", "a".repeat(44)],
+      ["/tmp/terminal", undefined],
+      ["/dev/pts/1", "hello"]
+    ] as const)
+      assert.ok(Exit.isFailure(yield* Effect.exit(writeMarker(tty, nonce))))
   })
 )

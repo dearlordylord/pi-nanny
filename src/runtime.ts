@@ -1,10 +1,7 @@
-import { Data, Effect, Schema, Option } from "effect"
-import type { ControllerPort } from "./controller.js"
-import { DeliveryError } from "./controller.js"
+import { Effect, Schema, Option } from "effect"
 import type { RegisteredInstance } from "./model.js"
-import { bracketedPaste, emptyComposer } from "./receiver.js"
+import type { ObservationEvent } from "./observation.js"
 import type { RexApi } from "./rex.js"
-class RuntimeError extends Data.TaggedError("RuntimeError")<{ readonly message: string }> {}
 
 const Record = Schema.Struct({
   id: Schema.optional(Schema.String),
@@ -16,7 +13,6 @@ const Record = Schema.Struct({
 })
 export type StatusRecord = typeof Record.Type
 const Status = Schema.Struct({ records: Schema.Array(Record) })
-const Receipt = Schema.Struct({ bytes_written: Schema.Number })
 export function rootRecord(instance: RegisteredInstance, record: StatusRecord): boolean {
   return (
     (record.id === undefined || record.id === "") &&
@@ -31,41 +27,6 @@ export const statusRecords = Effect.fn("statusRecords")(function* (instance: Reg
     rootRecord(instance, row)
   )
 })
-const delivery = <A, E>(operation: string, effect: Effect.Effect<A, E>) =>
-  effect.pipe(Effect.mapError((cause) => new DeliveryError({ operation, cause })))
-export function receiverPort<E>(
-  rex: RexApi,
-  verify: (instance: RegisteredInstance) => Effect.Effect<void, E>
-): ControllerPort {
-  return {
-    verify: (instance) => delivery("verify", verify(instance)),
-    ready: (instance) =>
-      delivery(
-        "ready",
-        Effect.gen(function* () {
-          if (instance.kind === "pi") return yield* Effect.fail(new RuntimeError({ message: "Pi is not a receiver" }))
-          const records = yield* statusRecords(instance, rex)
-          if (records.length !== 1 || !["done", "idle"].includes(records[0]?.state ?? ""))
-            return yield* Effect.fail(new RuntimeError({ message: "Receiver is busy or has no qualified root status" }))
-          const screen = yield* rex.request(instance.address, { type: "capture" })
-          if (!emptyComposer(screen, instance.kind))
-            return yield* Effect.fail(new RuntimeError({ message: "Receiver has a draft or unsupported composer" }))
-        })
-      ),
-    paste: (instance, text) =>
-      delivery(
-        "paste",
-        Effect.gen(function* () {
-          const data = yield* bracketedPaste(text)
-          const raw = yield* rex.request(instance.address, { type: "paste", data })
-          const receipt = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Receipt))(raw)
-          if (receipt.bytes_written !== Buffer.byteLength(data))
-            return yield* Effect.fail(new RuntimeError({ message: "Incomplete paste" }))
-        })
-      ),
-    enter: (instance) => delivery("enter", rex.request(instance.address, { type: "enter" }).pipe(Effect.asVoid))
-  }
-}
 const Event = Schema.Struct({
   payload: Schema.Struct({
     event: Schema.Struct({
@@ -76,8 +37,16 @@ const Event = Schema.Struct({
 })
 const Changed = Schema.Struct({ id: Schema.String, record: Record })
 const Removed = Schema.Struct({ ids: Schema.Array(Schema.String) })
-export type TerminalEvent = { readonly type: "invalidate" } | { readonly type: "status"; readonly record: StatusRecord }
+const Closed = Schema.Struct({
+  payload: Schema.Struct({
+    event: Schema.Struct({ type: Schema.Literal("block_closed"), payload: Schema.Struct({ block_id: Schema.String }) })
+  })
+})
+export type TerminalEvent = ObservationEvent | { readonly type: "moved" }
 export function normalizeEvent(raw: unknown, instance: RegisteredInstance): TerminalEvent | undefined {
+  const closed = Schema.decodeUnknownOption(Closed)(raw)
+  if (Option.isSome(closed))
+    return closed.value.payload.event.payload.block_id === instance.address.blockId ? { type: "moved" } : undefined
   const decoded = Schema.decodeUnknownOption(Event)(raw)
   if (Option.isNone(decoded)) return
   const envelope = decoded.value.payload.event
@@ -88,31 +57,15 @@ export function normalizeEvent(raw: unknown, instance: RegisteredInstance): Term
 function normalizePayload(name: string, payload: unknown, instance: RegisteredInstance): TerminalEvent | undefined {
   if (name === "program_status_removed") {
     const removed = Schema.decodeUnknownOption(Removed)(payload)
-    return Option.isSome(removed) && removed.value.ids.includes("") ? { type: "invalidate" } : undefined
+    return Option.isSome(removed) && removed.value.ids.includes("") ? { type: "working" } : undefined
   }
   if (name !== "program_status_changed") return
   const decodedChange = Schema.decodeUnknownOption(Changed)(payload)
   if (Option.isNone(decodedChange)) return
   const changed = decodedChange.value
   if (!changedRoot(instance, changed)) return
-  return changed.record.state === "working" ? { type: "invalidate" } : { type: "status", record: changed.record }
+  return changed.record.state === "working" ? { type: "working" } : { type: "waiting", activity: changed.record }
 }
 function changedRoot(instance: RegisteredInstance, changed: typeof Changed.Type): boolean {
   return changed.id === "" && rootRecord(instance, changed.record)
-}
-
-export function subscribe(
-  instance: RegisteredInstance,
-  receive: (event: TerminalEvent) => void,
-  failed: () => void,
-  rex: RexApi
-) {
-  return rex.watch(
-    instance.address,
-    (raw) => {
-      const event = normalizeEvent(raw, instance)
-      if (event !== undefined) receive(event)
-    },
-    failed
-  )
 }

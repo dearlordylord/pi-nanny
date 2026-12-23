@@ -1,7 +1,6 @@
 import assert from "node:assert/strict"
 import { effectTest } from "./effect-test.js"
 import { Cause, Deferred, Effect, Result } from "effect"
-import { makeService } from "../src/service.js"
 import type { RegisteredInstance } from "../src/model.js"
 import { rexFixture } from "./rex-fixture.js"
 const instance: RegisteredInstance = {
@@ -13,7 +12,7 @@ const instance: RegisteredInstance = {
 function setup() {
   return Effect.gen(function* () {
     const fixture = rexFixture()
-    const service = yield* Effect.provide(makeService, fixture.layer)
+    const service = yield* fixture.service
     const report = (state: string, updated_at: string) =>
       Effect.gen(function* () {
         const record = { state, updated_at, app: "codex", owner: { pid: 1 } }
@@ -214,7 +213,7 @@ effectTest(
           Deferred.doneUnsafe(confirmed, Effect.void)
       }
     })
-    const service = yield* Effect.provide(makeService, fixture.layer)
+    const service = yield* fixture.service
     try {
       yield* service.register(instance)
       yield* service.register({

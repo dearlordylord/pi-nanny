@@ -1,14 +1,17 @@
-import { Context, Data, Effect, Layer, Option, Ref, Schema } from "effect"
+import { Config, Context, Data, Effect, Layer, Option, Ref, Schema } from "effect"
 import type { Readable } from "node:stream"
 import { spawn } from "node:child_process"
 import { createInterface } from "node:readline"
 import type { RexAddress } from "./model.js"
 import { command } from "./transport.js"
+export const rexServer = Config.String("REX_SERVER").pipe(Config.withDefault("local"))
 export type RexOperation =
   | { readonly type: "process" | "status" | "capture" | "enter" }
   | { readonly type: "paste"; readonly data: string }
 export class RexError extends Data.TaggedError("RexError")<{ readonly operation: string; readonly cause: unknown }> {}
 export interface RexApi {
+  readonly probe?: Effect.Effect<string, RexError>
+
   readonly request: (address: RexAddress, operation: RexOperation) => Effect.Effect<string, RexError>
   readonly watch: (
     address: RexAddress,
@@ -19,7 +22,8 @@ export interface RexApi {
 export class Rex extends Context.Service<Rex, RexApi>()("nanny/Rex") {}
 function args(address: RexAddress, operation: RexOperation): readonly string[] {
   const server = ["--server", address.server]
-  const route = ["-s", address.sessionId, "-b", address.blockId]
+  // Rex accepts a block ID as a session, which still resolves after the block moves to another session.
+  const route = ["-s", address.blockId, "-b", address.blockId]
   switch (operation.type) {
     case "process":
       return [...server, "block", "call", ...route, "process", "{}"]
@@ -50,6 +54,10 @@ export const makeRexLayer = (openWatch: (address: RexAddress) => WatchProcess) =
         )
       )
       return {
+        probe: rexServer.pipe(
+          Effect.flatMap((server) => command("rex", ["--autostart=false", "--server", server, "ls", "--json"])),
+          Effect.mapError((cause) => new RexError({ operation: "discovery", cause }))
+        ),
         request: (address, operation) =>
           command("rex", args(address, operation)).pipe(
             Effect.mapError((cause) => new RexError({ operation: operation.type, cause }))
@@ -97,7 +105,7 @@ function startWatch(
 }
 
 export const RexLive = makeRexLayer((address) =>
-  spawn("rex", ["--server", address.server, "events", "-s", address.sessionId, "--json"], {
+  spawn("rex", ["--server", address.server, "events", "-s", address.blockId, "--json"], {
     stdio: ["ignore", "pipe", "ignore"]
   })
 )

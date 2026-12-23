@@ -1,8 +1,9 @@
 import assert from "node:assert/strict"
 import { Deferred, Effect, Fiber, Ref, Result } from "effect"
 import { effectTest } from "./effect-test.js"
-import { DeliveryError, makeController } from "../src/controller.js"
-import type { ControllerPort } from "../src/controller.js"
+import { DeliveryError } from "../src/delivery.js"
+import { terminalController } from "./terminal-controller.js"
+import type { ControllerPort } from "./terminal-controller.js"
 import type { RegisteredInstance } from "../src/model.js"
 function instance(id: string, kind: RegisteredInstance["kind"] = "codex"): RegisteredInstance {
   return {
@@ -15,7 +16,7 @@ function instance(id: string, kind: RegisteredInstance["kind"] = "codex"): Regis
 const setup = (ready: ControllerPort["ready"] = () => Effect.void) =>
   Effect.gen(function* () {
     const writes = yield* Ref.make<readonly string[]>([])
-    const controller = yield* makeController({
+    const controller = yield* terminalController({
       verify: () => Effect.void,
       ready,
       paste: (_instance, text) => Ref.update(writes, (a) => [...a, text]),
@@ -88,7 +89,7 @@ for (const stage of ["paste", "enter"]) {
         const release = yield* Deferred.make<void, DeliveryError>()
         const pastes = yield* Ref.make(0)
         const blocked = Effect.andThen(Deferred.succeed(atWrite, undefined), Deferred.await(release))
-        const controller = yield* makeController({
+        const controller = yield* terminalController({
           verify: () => Effect.void,
           ready: () => Effect.void,
           paste: () =>
@@ -129,7 +130,7 @@ effectTest(
   "restart retains no registrations",
   Effect.gen(function* () {
     const { controller } = yield* setup()
-    const fresh = yield* makeController({
+    const fresh = yield* terminalController({
       verify: () => Effect.void,
       ready: () => Effect.void,
       paste: () => Effect.void,
@@ -181,7 +182,7 @@ effectTest(
   "a delayed Pi settlement cannot consume a later unconfirmed stop",
   Effect.gen(function* () {
     const writes = yield* Ref.make<readonly string[]>([])
-    const controller = yield* makeController({
+    const controller = yield* terminalController({
       verify: () => Effect.void,
       ready: () => Effect.void,
       paste: (_target, text) => Ref.update(writes, (values) => [...values, text]),
@@ -211,7 +212,7 @@ for (const stage of ["ready", "paste", "enter"]) {
           return yield* Effect.never
         }
       })
-      const controller = yield* makeController({
+      const controller = yield* terminalController({
         verify: () => Effect.void,
         ready: () => (stage === "ready" ? pause : Effect.void),
         paste: () => (stage === "paste" ? pause : Effect.void),
@@ -235,3 +236,95 @@ for (const stage of ["ready", "paste", "enter"]) {
     })
   )
 }
+effectTest(
+  "a confirmed review allows one continuation and no replay",
+  Effect.gen(function* () {
+    const { controller, writes } = yield* setup()
+    yield* controller.event("source", { type: "stop", outcome: "completed" })
+    yield* controller.confirm("source", "codex", "completed")
+    const token = yield* controller.review("source")
+    assert.equal(
+      (yield* controller.continue(
+        "source",
+        "target",
+        token,
+        "The original goal remains unmet. Continue; choose the method."
+      ))._tag,
+      "HandedOff"
+    )
+    assert.equal(
+      Result.isFailure(yield* Effect.result(controller.continue("source", "target", token, "duplicate"))),
+      true
+    )
+    assert.equal((yield* Ref.get(writes)).length, 4)
+  })
+)
+for (const action of ["detach", "working"]) {
+  effectTest(
+    `continuation rejects ${action} after review`,
+    Effect.gen(function* () {
+      const { controller, writes } = yield* setup()
+      yield* controller.event("source", { type: "stop", outcome: "completed" })
+      yield* controller.confirm("source", "codex", "completed")
+      const token = yield* controller.review("source")
+      if (action === "detach") yield* controller.detach("source")
+      else yield* controller.event("source", { type: "working" })
+      assert.equal(
+        Result.isFailure(yield* Effect.result(controller.continue("source", "target", token, "continue"))),
+        true
+      )
+      assert.equal((yield* Ref.get(writes)).length, 2)
+    })
+  )
+}
+effectTest(
+  "uncertain continuation consumes its review and never presses Enter after failed paste",
+  Effect.gen(function* () {
+    const writes: string[] = []
+    let fail = false
+    const controller = yield* terminalController({
+      verify: () => Effect.void,
+      ready: () => Effect.void,
+      paste: (_instance, text) => {
+        writes.push(text)
+        return fail ? Effect.fail(new DeliveryError({ operation: "paste", cause: "lost receipt" })) : Effect.void
+      },
+      enter: () =>
+        Effect.sync(() => {
+          writes.push("enter")
+        })
+    })
+    yield* controller.register(instance("source"))
+    yield* controller.register(instance("target", "claude"))
+    yield* controller.attach("source", "target")
+    yield* controller.event("source", { type: "stop", outcome: "completed" })
+    yield* controller.confirm("source", "codex", "completed")
+    const token = yield* controller.review("source")
+    fail = true
+    assert.equal((yield* controller.continue("source", "target", token, "gap"))._tag, "Unknown")
+    assert.equal(Result.isFailure(yield* Effect.result(controller.continue("source", "target", token, "retry"))), true)
+    assert.equal(writes.length, 3)
+  })
+)
+effectTest(
+  "initial assignment is attempted once without a synthetic prior worker turn",
+  Effect.gen(function* () {
+    const { controller, writes } = yield* setup()
+    assert.equal(
+      (yield* controller.assign("source", "target", "Work toward goal.md; choose your method."))._tag,
+      "HandedOff"
+    )
+    assert.equal(Result.isFailure(yield* Effect.result(controller.assign("source", "target", "duplicate"))), true)
+    assert.equal((yield* Ref.get(writes)).length, 2)
+  })
+)
+effectTest(
+  "reconciliation cannot resurrect a consumed review",
+  Effect.gen(function* () {
+    const { controller, writes } = yield* setup()
+    const token = yield* controller.observeStop("source")
+    yield* controller.continue("source", "target", token, "gap")
+    assert.equal(Result.isFailure(yield* Effect.result(controller.observeStop("source"))), true)
+    assert.equal((yield* Ref.get(writes)).length, 2)
+  })
+)

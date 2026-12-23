@@ -1,9 +1,10 @@
+import { processSnapshot } from "./container-helper.js"
 import { randomBytes } from "node:crypto"
 import { Config, Context, Data, Effect, Layer, Schema } from "effect"
 import type { RegisteredInstance, VerifiedProcessIdentity } from "./model.js"
 import { Rex } from "./rex.js"
 import type { RexApi } from "./rex.js"
-import { command } from "./transport.js"
+import { command, processCommand } from "./transport.js"
 export class IdentityFailure extends Data.TaggedError("IdentityFailure")<{ readonly message: string }> {}
 
 const nonceBytes = 32
@@ -23,7 +24,8 @@ const Processes = Schema.Struct({
   foreground: Schema.NullOr(Schema.Struct({ pid: Schema.Number, name: Schema.String })),
   child: Schema.NullOr(Schema.Struct({ pid: Schema.Number, name: Schema.String }))
 })
-const helperPath = Config.String("NANNY_CONTAINER_EXECUTABLE").pipe(
+export const helperPath = Config.String("NANNY_CONTAINER_EXECUTABLE").pipe(
+  Config.withDefault("/opt/robonanny/nanny"),
   Effect.flatMap((path) =>
     path.startsWith("/")
       ? Effect.succeed(path)
@@ -48,17 +50,22 @@ const dockerRuntime = Effect.fn("dockerRuntime")(function* (identity: VerifiedPr
     ])
   )
 })
+export const processField = (pid: number, name: string) =>
+  Effect.map(processCommand("ps", ["-p", String(pid), "-o", `${name}=`]), (output) => output.trim())
+// The kernel's path of the running file. The first word of ps args breaks on spaces and can be set by the process.
+export const nativeExecutable = Effect.fn("nativeExecutable")(function* (pid: number) {
+  const output = yield* processCommand("lsof", ["-a", "-p", String(pid), "-d", "txt", "-Fn"])
+  const line = output.split("\n").find((row) => row.startsWith("n"))
+  if (line === undefined) return yield* new IdentityFailure({ message: "Native executable unavailable" })
+  return line.slice(1)
+})
 export const nativeSnapshot = Effect.fn("nativeSnapshot")(function* (pid: number) {
-  const start = (yield* command("ps", ["-p", String(pid), "-o", "lstart="])).trim()
-  const tty = (yield* command("ps", ["-p", String(pid), "-o", "tty="])).trim()
-  const output = yield* command("lsof", ["-a", "-p", String(pid), "-d", "txt", "-Fn"])
-  const executable = output
-    .split("\n")
-    .find((line) => line.startsWith("n"))
-    ?.slice(1)
-  if (executable === undefined)
-    return yield* Effect.fail(new IdentityFailure({ message: "Native executable unavailable" }))
-  const args = (yield* command("ps", ["-p", String(pid), "-o", "args="])).trim()
+  if (process.platform === "linux") return yield* linuxSnapshot(pid)
+  const field = (name: string) => processField(pid, name)
+  const [start, tty, executable, args] = yield* Effect.all(
+    [field("lstart"), field("tty"), nativeExecutable(pid), field("args")],
+    { concurrency: "unbounded" }
+  )
   return { start, tty, executable, args }
 })
 export const verifyIdentity = Effect.fn("verifyIdentity")(function* (instance: RegisteredInstance, rex: RexApi) {
@@ -115,26 +122,35 @@ export const attest = Effect.fn("attest")(function* (instance: RegisteredInstanc
     })
   )
 })
-const qualifyAgent = Effect.fn("qualifyAgent")(function* (kind: string, executable: string, args: string) {
+export const qualifyAgent = Effect.fn("qualifyAgent")(function* (kind: string, executable: string, args: string) {
   if (!qualifiedAgent(kind, executable, args))
-    return yield* Effect.fail(new IdentityFailure({ message: "Process is not a qualified agent executable" }))
+    return yield* Effect.fail(new IdentityFailure({ message: `Not a qualified ${kind} executable: ${executable}` }))
 })
 export function qualifiedAgent(kind: string, executable: string, args: string): boolean {
   return kind === "codex"
     ? /(?:^|\/)codex$/u.test(executable)
     : kind === "claude"
-      ? /(?:^|\/)claude$|\/claude\/versions\/|\/\.local\/share\/claude\/versions\//u.test(executable)
+      ? qualifiedClaude(executable)
       : qualifiedPi(executable, args)
+}
+export function dockerClient(name: string): boolean {
+  return name === "docker-tools" || name === "docker"
 }
 export const withPaneOwner = Effect.fn("withPaneOwner")(function* (instance: RegisteredInstance, rex: RexApi) {
   if (instance.identity._tag !== "Docker") return instance
   const raw = yield* rex.request(instance.address, { type: "process" })
   const process = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Processes))(raw)
-  const owner = [process.foreground, process.child].find((row) => row?.name === "docker-tools")
+  const owner = [process.foreground, process.child].find((row) => row !== null && dockerClient(row.name))
   if (owner === undefined || owner === null)
     return yield* Effect.fail(new IdentityFailure({ message: "Docker pane has no qualified outer owner" }))
   return { ...instance, identity: { ...instance.identity, ownerPid: owner.pid } }
 })
+function qualifiedClaude(executable: string): boolean {
+  return (
+    /(?:^|\/)claude$|\/claude\/versions\//u.test(executable) ||
+    executable.endsWith("/node_modules/@anthropic-ai/claude-code/bin/claude.exe")
+  )
+}
 function qualifiedPi(executable: string, args: string): boolean {
   return (
     /(?:^|\/)node$/u.test(executable) &&
@@ -160,3 +176,10 @@ export const IdentityLive = Layer.effect(
     } satisfies IdentityApi
   })
 )
+
+export const linuxSnapshot = Effect.fn("linuxSnapshot")(function* (pid: number) {
+  const snapshot = yield* processSnapshot(String(pid))
+  if (!snapshot.alive || snapshot.start === undefined)
+    return yield* Effect.fail(new IdentityFailure({ message: "Linux process is not alive" }))
+  return { start: snapshot.start, tty: snapshot.tty, executable: snapshot.executable, args: snapshot.args }
+})

@@ -6,8 +6,8 @@ import { makePiConnection } from "../src/extension.js"
 import type { PiController } from "../src/extension.js"
 import { renewPi } from "../src/enrollment.js"
 import { client, HttpError, serve } from "../src/http.js"
-import { makeService } from "../src/service.js"
 import type { RegisteredInstance } from "../src/model.js"
+import { IdentityError } from "../src/identity.js"
 import { rexFixture } from "./rex-fixture.js"
 import { effectTest } from "./effect-test.js"
 const instance: RegisteredInstance = {
@@ -20,7 +20,7 @@ effectTest(
   "disconnect during a partial body leaves the server available",
   Effect.gen(function* () {
     const fixture = rexFixture()
-    const service = yield* Effect.provide(makeService, fixture.layer)
+    const service = yield* fixture.service
     const server = yield* serve(0, service)
     const address = server.address()
     assert.ok(address !== null && typeof address !== "string")
@@ -64,7 +64,7 @@ effectTest(
   "an unexpected controller defect returns a response instead of timing out",
   Effect.gen(function* () {
     const fixture = rexFixture()
-    const service = yield* Effect.provide(makeService, fixture.layer)
+    const service = yield* fixture.service
     const server = yield* serve(0, { ...service, register: () => Effect.die("fixture controller defect") })
     const address = server.address()
     assert.ok(address !== null && typeof address !== "string")
@@ -78,7 +78,7 @@ effectTest(
   "HTTP rejects arbitrary operations and stale registration mutations",
   Effect.gen(function* () {
     const fixture = rexFixture()
-    const service = yield* Effect.provide(makeService, fixture.layer)
+    const service = yield* fixture.service
     const server = yield* serve(0, service)
     const address = server.address()
     assert.ok(address !== null && typeof address !== "string")
@@ -99,7 +99,7 @@ effectTest(
   "late Pi cleanup uses its enrollment token and preserves the newer binding",
   Effect.gen(function* () {
     const fixture = rexFixture()
-    const service = yield* Effect.provide(makeService, fixture.layer)
+    const service = yield* fixture.service
     const server = yield* serve(0, service)
     const address = server.address()
     assert.ok(address !== null && typeof address !== "string")
@@ -163,7 +163,7 @@ effectTest(
   "doctor is read-only and identifies each controller lifetime",
   Effect.gen(function* () {
     const fixture = rexFixture()
-    const service = yield* Effect.provide(makeService, fixture.layer)
+    const service = yield* fixture.service
     const first = yield* serve(0, service)
     const second = yield* serve(0, service)
     const query = (server: typeof first) => {
@@ -175,5 +175,31 @@ effectTest(
     assert.equal(one, yield* query(first))
     assert.notEqual(one, yield* query(second))
     assert.match(one, /"service":"robonanny","protocol":1/)
+  })
+)
+effectTest(
+  "a registration left by an earlier process is not mistaken for a fresh one",
+  Effect.gen(function* () {
+    const control = { gone: false }
+    const fixture = rexFixture({
+      verify: ({ identity }) =>
+        control.gone && identity.start === "start"
+          ? Effect.fail(new IdentityError({ cause: "process exited" }))
+          : Effect.void
+    })
+    const service = yield* fixture.service
+    const server = yield* serve(0, service)
+    const address = server.address()
+    assert.ok(address !== null && typeof address !== "string")
+    const endpoint = `http://127.0.0.1:${address.port}`
+    const reviewer = { ...instance, id: "reviewer", kind: "claude" as const }
+    yield* service.register(instance)
+    yield* service.register({ ...reviewer, address: { ...reviewer.address, blockId: "block:reviewer" } })
+    const read = client({ op: "status", id: "source" }, endpoint)
+    assert.match(yield* read, /"identity":"verified"/u)
+    control.gone = true
+    assert.match(yield* read, /"identity":"unverified: .*process exited/u)
+    assert.equal(yield* send(endpoint, { op: "attach", id: "source", target: "reviewer" }), 400)
+    assert.equal((yield* service.controller.status("source")).binding, undefined)
   })
 )

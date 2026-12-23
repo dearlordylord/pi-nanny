@@ -26,3 +26,9 @@ export function effectTest(name: string, effect: Effect.Effect<void, unknown, Sc
     )
   )
 }
+const maximumProbes = 200
+// Waits for asynchronous work instead of assuming how long it takes on a loaded machine.
+export const eventually = (probe: () => boolean) =>
+  Effect.gen(function* () {
+    for (let attempt = 0; attempt < maximumProbes && !probe(); attempt++) yield* Effect.sleep("10 millis")
+  })

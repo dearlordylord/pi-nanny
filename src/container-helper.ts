@@ -1,55 +1,72 @@
-import { closeSync, constants, openSync, readFileSync, readlinkSync, writeSync } from "node:fs"
+import { directCodex, resumedSession } from "./agent-process.js"
+import { closeSync, readdirSync, constants, openSync, readFileSync, readlinkSync, statSync, writeSync } from "node:fs"
 import { Data, Effect } from "effect"
-class HelperError extends Data.TaggedError("HelperError")<{ readonly message: string; readonly cause?: unknown }> {}
+export class HelperError extends Data.TaggedError("HelperError")<{
+  readonly message: string
+  readonly cause?: unknown
+}> {}
 export function processSnapshot(pid: string) {
   return Effect.try({
     try: () => {
       const prefix = `/proc/${pid}`
       const stat = readFileSync(`${prefix}/stat`, "utf8")
+      const links = asOwner(prefix, () => ({
+        executable: readlinkSync(`${prefix}/exe`),
+        tty: readlinkSync(`${prefix}/fd/0`),
+        cwd: readlinkSync(`${prefix}/cwd`)
+      }))
       const fields = stat
         .slice(stat.lastIndexOf(")") + 1)
         .trim()
         .split(/\s+/u)
+      const argv = readFileSync(`${prefix}/cmdline`, "utf8").split("\0").filter(Boolean)
       return {
+        argv,
         protocol: 1,
         alive: fields[0] !== "Z" && fields[19] !== undefined,
         start: fields[19],
-        executable: readlinkSync(`${prefix}/exe`),
-        tty: readlinkSync(`${prefix}/fd/0`),
-        args: readFileSync(`${prefix}/cmdline`, "utf8").replaceAll("\0", " ")
+        parent: Number(fields[1]),
+        ...links,
+        args: argv.join(" ")
       }
     },
     catch: (cause) => new HelperError({ message: "Process inspection failed", cause })
   })
 }
-export function containerHelper(args: readonly string[]) {
+// Without CAP_SYS_PTRACE, container root cannot read another user's /proc links.
+function asOwner<A>(prefix: string, read: () => A): A {
+  if (process.geteuid?.() !== 0) return read()
+  const owner = statSync(prefix)
+  try {
+    process.setegid?.(owner.gid)
+    process.seteuid?.(owner.uid)
+    return read()
+  } finally {
+    process.seteuid?.(0)
+    process.setegid?.(0)
+  }
+}
+export function printProcess(pid: number) {
   return Effect.gen(function* () {
-    if (args[0] === "inspect" && /^\d+$/u.test(args[1] ?? "")) {
-      const snapshot = yield* processSnapshot(args[1] ?? "")
-      if (!snapshot.alive) return yield* Effect.fail(new HelperError({ message: "Process exited" }))
-      process.stdout.write(JSON.stringify(snapshot))
-      return
-    }
-    yield* marker(args)
+    const snapshot = yield* processSnapshot(String(pid))
+    if (!snapshot.alive) return yield* new HelperError({ message: "Process exited" })
+    process.stdout.write(JSON.stringify(snapshot))
   })
 }
-function marker(args: readonly string[]) {
+// Without a nonce the marker is cleared.
+export function writeMarker(tty: string, nonce?: string) {
   return Effect.gen(function* () {
-    const operation = String(args[0])
-    const tty = String(args[1])
-    const nonce = String(args[2])
-    if ((operation !== "mark" && operation !== "clear") || !/^\/dev\/pts\/\d+$/u.test(tty))
-      return yield* Effect.fail(new HelperError({ message: "Invalid helper operation" }))
-    if (operation === "mark" && !/^[A-Za-z0-9+/=]{44}$/u.test(nonce))
-      return yield* Effect.fail(new HelperError({ message: "Invalid attestation nonce" }))
+    if (!/^\/dev\/pts\/\d+$/u.test(tty)) return yield* new HelperError({ message: "Invalid helper terminal" })
+    if (nonce !== undefined && !/^[A-Za-z0-9+/=]{44}$/u.test(nonce))
+      return yield* new HelperError({ message: "Invalid attestation nonce" })
     const text =
-      operation === "clear"
+      nonce === undefined
         ? "\u001b]7501;state=clear:id=nanny-attest\u001b\\"
         : `\u001b]7501;state=idle:id=nanny-attest:app=nanny:msg=${Buffer.from(nonce).toString("base64")}\u001b\\`
-    yield* writeMarker(tty, text)
+    yield* writeTerminal(tty, text)
   })
 }
-function writeMarker(tty: string, text: string) {
+function writeTerminal(tty: string, text: string) {
   return Effect.try({
     try: () => {
       const descriptor = openSync(tty, constants.O_WRONLY | constants.O_NOCTTY)
@@ -67,4 +84,31 @@ function writeMarker(tty: string, text: string) {
       complete ? Effect.void : Effect.fail(new HelperError({ message: "Partial marker write" }))
     )
   )
+}
+
+export function listAgents() {
+  return Effect.gen(function* () {
+    const pids = yield* Effect.try({
+      try: () => readdirSync("/proc").filter((name) => /^\d+$/u.test(name)),
+      catch: (cause) => new HelperError({ message: "Cannot list processes", cause })
+    })
+    const snapshots = yield* Effect.forEach(pids, (pid) =>
+      processSnapshot(pid).pipe(
+        Effect.map((snapshot) =>
+          snapshot.alive && directCodex(snapshot.executable, snapshot.argv)
+            ? {
+                pid: Number(pid),
+                start: snapshot.start,
+                executable: snapshot.executable,
+                tty: snapshot.tty,
+                cwd: snapshot.cwd,
+                logicalSessionId: resumedSession(snapshot.argv)
+              }
+            : undefined
+        ),
+        Effect.catch(() => Effect.succeed(undefined))
+      )
+    )
+    return { protocol: 1, agents: snapshots.filter((snapshot) => snapshot !== undefined) }
+  })
 }

@@ -47,7 +47,7 @@ effectTest(
   "attestation child reports/removals cannot invalidate or settle root",
   Effect.sync(function () {
     assert.equal(normalizeEvent(event("program_status_removed", { ids: ["nanny-attest"] }), native), undefined)
-    assert.deepEqual(normalizeEvent(event("program_status_removed", { ids: [""] }), native), { type: "invalidate" })
+    assert.deepEqual(normalizeEvent(event("program_status_removed", { ids: [""] }), native), { type: "working" })
     assert.equal(normalizeEvent(event("program_status_changed", { id: "nanny-attest", record }), native), undefined)
     assert.equal(
       normalizeEvent(event("program_status_changed", { id: "", record: { ...record, app: "codex" } }), native),
@@ -60,7 +60,7 @@ effectTest(
   Effect.sync(function () {
     assert.deepEqual(
       normalizeEvent(event("program_status_changed", { id: "", record: { ...record, state: "working" } }), native),
-      { type: "invalidate" }
+      { type: "working" }
     )
     assert.equal(waitingOutcome("idle", false, undefined), undefined)
     assert.equal(waitingOutcome("done", true, undefined), undefined)

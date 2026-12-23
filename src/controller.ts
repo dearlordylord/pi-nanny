@@ -1,32 +1,29 @@
 import { Cause, Data, Effect, Ref } from "effect"
-import type {
-  AgentKind,
-  Attribution,
-  Binding,
-  Candidate,
-  DeliveryResult,
-  Outcome,
-  RegisteredInstance,
-  SourceState
-} from "./model.js"
-import { paneKey } from "./model.js"
+import type { AgentKind, Attribution, Candidate, DeliveryResult, Outcome, Participant, SourceState } from "./model.js"
+import { claimed, detached, lookup, notification, receiverCurrent, removed, sourceCurrent } from "./controller-state.js"
+import type { Model } from "./controller-state.js"
+import type { DeliveryApi, DeliveryError } from "./delivery.js"
+import { explain } from "./explain.js"
+import type { ObservationApi, ObservationError } from "./observation.js"
 export class ControllerError extends Data.TaggedError("ControllerError")<{ readonly message: string }> {}
-export class DeliveryError extends Data.TaggedError("DeliveryError")<{
-  readonly operation: string
-  readonly cause: unknown
-}> {}
-export interface ControllerPort {
-  readonly verify: (instance: RegisteredInstance) => Effect.Effect<void, DeliveryError>
-  readonly ready: (instance: RegisteredInstance) => Effect.Effect<void, DeliveryError>
-  readonly paste: (instance: RegisteredInstance, text: string) => Effect.Effect<void, DeliveryError>
-  readonly enter: (instance: RegisteredInstance) => Effect.Effect<void, DeliveryError>
-}
 export type SourceEvent = (
   | { readonly type: "start" | "working" }
   | { readonly type: "stop" | "settled"; readonly outcome: Outcome }
 ) & { readonly attribution?: Attribution | undefined }
 export interface Controller {
-  readonly register: (instance: RegisteredInstance) => Effect.Effect<void>
+  readonly observeStop: (id: string) => Effect.Effect<string, ControllerError>
+  readonly assign: (id: string, reviewer: string, text: string) => Effect.Effect<DeliveryResult, WriteError>
+  readonly review: (id: string) => Effect.Effect<string, ControllerError>
+  readonly receiverReady: (id: string) => Effect.Effect<void>
+  readonly continue: (
+    id: string,
+    reviewer: string,
+    review: string,
+    text: string
+  ) => Effect.Effect<DeliveryResult, WriteError>
+  readonly register: (participant: Participant) => Effect.Effect<void>
+  // Replaces what is known about the same live agent and keeps its bindings.
+  readonly describe: (participant: Participant) => Effect.Effect<void>
   readonly remove: (id: string) => Effect.Effect<void>
   readonly detach: (id: string) => Effect.Effect<void>
   readonly status: (id: string) => Effect.Effect<SourceState, ControllerError>
@@ -34,54 +31,14 @@ export interface Controller {
   readonly event: (id: string, event: SourceEvent) => Effect.Effect<void, ControllerError>
   readonly confirm: (id: string, kind: AgentKind, outcome: Outcome) => Effect.Effect<void, ControllerError>
 }
-interface Claim {
-  readonly state: SourceState
-  readonly binding: Binding
-  readonly candidate: Candidate
-  readonly receiver: SourceState
-  readonly key: string
+type WriteError = ControllerError | DeliveryError | ObservationError
+export interface ControllerServices {
+  readonly observation: Pick<ObservationApi, "verify">
+  readonly delivery: DeliveryApi
 }
-interface Model {
-  readonly sources: Readonly<Record<string, SourceState>>
-  readonly occupants: readonly string[]
-  readonly serial: number
-}
-function detached(state: SourceState): SourceState {
-  return {
-    ...state,
-    generation: state.generation + 1,
-    binding: undefined,
-    candidate: undefined,
-    result: { _tag: "Detached" }
-  }
-}
-function removed(model: Model, id: string): Model {
-  return {
-    ...model,
-    sources: Object.fromEntries(
-      Object.entries(model.sources)
-        .filter(([key]) => key !== id)
-        .map(([key, state]) => [key, state.binding?.target.id === id ? detached(state) : state])
-    )
-  }
-}
-function sourceCurrent(source: SourceState | undefined, claim: Claim): boolean {
-  return (
-    source !== undefined &&
-    source.registration === claim.state.registration &&
-    source.generation === claim.binding.generation &&
-    source.activity === claim.state.activity &&
-    source.binding?.target.id === claim.binding.target.id
-  )
-}
-function receiverCurrent(receiver: SourceState | undefined, claim: Claim): boolean {
-  return (
-    receiver !== undefined &&
-    receiver.registration === claim.receiver.registration &&
-    receiver.activity === claim.receiver.activity
-  )
-}
-export const makeController = (port: ControllerPort, epoch = "fixture") =>
+const redeliveryPause = 1000
+const longestRedeliveryPause = 15000
+export const makeController = ({ delivery, observation }: ControllerServices, epoch = "fixture") =>
   Effect.gen(function* () {
     const scope = yield* Effect.scope
     const ref = yield* Ref.make<Model>({ sources: {}, occupants: [], serial: 0 })
@@ -97,42 +54,102 @@ export const makeController = (port: ControllerPort, epoch = "fixture") =>
         const state = lookup(model.sources, id)
         return state === undefined ? model : { ...model, sources: { ...model.sources, [id]: f(state) } }
       })
+    const reviews = yield* Ref.make<Readonly<Record<string, string>>>({})
+    const currentReview = (id: string) =>
+      Effect.gen(function* () {
+        const state = yield* status(id)
+        const token = `${state.registration}:${state.generation}:${state.activity}`
+        if (lookup(yield* Ref.get(reviews), id) !== token)
+          return yield* Effect.fail(new ControllerError({ message: "No current confirmed review" }))
+        return token
+      })
+    // Reading the review makes a pending notification about the same stop redundant.
+    const review = (id: string) =>
+      Effect.tap(currentReview(id), () => update(id, (state) => ({ ...state, deferred: undefined, reviewed: true })))
+    const acknowledgeStop = (id: string) =>
+      Effect.gen(function* () {
+        const state = yield* status(id)
+        if (state.continuation !== undefined)
+          return yield* Effect.fail(
+            new ControllerError({ message: "Await fresh worker activity before another review" })
+          )
+        const token = `${state.registration}:${state.generation}:${state.activity}`
+        yield* Ref.update(reviews, (all) => (lookup(all, id) === `consumed:${token}` ? all : { ...all, [id]: token }))
+      })
+    const continueWork = (id: string, reviewer: string, token: string, text: string) =>
+      Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const source = yield* status(id)
+          const caller = yield* status(reviewer)
+          if (source.binding?.target.id !== reviewer || (yield* currentReview(id)) !== token)
+            return yield* Effect.fail(new ControllerError({ message: "Stale review or reviewer binding" }))
+          const key = delivery.route(source.instance)
+          if (key === undefined)
+            return yield* Effect.fail(
+              new ControllerError({ message: "Worker is observation-only; no verified delivery route exists" })
+            )
+          const acquired = yield* Ref.modify(ref, (model) =>
+            model.occupants.includes(key) ? [false, model] : [true, { ...model, occupants: [...model.occupants, key] }]
+          )
+          if (!acquired) return yield* Effect.fail(new ControllerError({ message: "Target already has a writer" }))
+          const current = Effect.gen(function* () {
+            const now = yield* status(id)
+            const receiver = yield* status(reviewer)
+            if (
+              now.registration !== source.registration ||
+              now.generation !== source.generation ||
+              now.activity !== source.activity ||
+              receiver.registration !== caller.registration
+            )
+              return yield* Effect.fail(new ControllerError({ message: "Review changed during delivery" }))
+          })
+          const writing = yield* Ref.make(false)
+          // The worker can start its turn before the input receipt returns. Then there is no activity left to await.
+          const submitted = (continuation: DeliveryResult) =>
+            update(id, (state) =>
+              state.registration === source.registration && state.activity === source.activity
+                ? { ...state, continuation }
+                : state
+            )
+          const started = Effect.gen(function* () {
+            if ((yield* currentReview(id)) !== token)
+              return yield* Effect.fail(new ControllerError({ message: "Review already consumed" }))
+            yield* Ref.update(reviews, (all) => ({ ...all, [id]: `consumed:${token}` }))
+            yield* Ref.set(writing, true)
+          })
+          return yield* restore(
+            Effect.gen(function* () {
+              yield* observation.verify(caller.instance)
+              yield* delivery.submit(source.instance, { text, confirm: current, started })
+              return { _tag: "HandedOff", outcome: "unknown" } satisfies DeliveryResult
+            })
+          ).pipe(
+            Effect.catch((error) =>
+              Effect.flatMap(Ref.get(writing), (wrote) =>
+                wrote
+                  ? Effect.succeed({ _tag: "Unknown", message: explain(error) } satisfies DeliveryResult)
+                  : Effect.fail(error)
+              )
+            ),
+            Effect.tap(submitted),
+            Effect.onExit((exit) =>
+              exit._tag === "Failure"
+                ? Effect.flatMap(Ref.get(writing), (wrote) =>
+                    wrote ? submitted({ _tag: "Unknown", message: "Interrupted delivery; never replay" }) : Effect.void
+                  )
+                : Effect.void
+            ),
+            Effect.ensuring(
+              Ref.update(ref, (model) => ({ ...model, occupants: model.occupants.filter((value) => value !== key) }))
+            )
+          )
+        })
+      )
     const deliver = (id: string, expected: Candidate) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
-          const claim = yield* Ref.modify(ref, (model): readonly [Claim | undefined, Model] => {
-            const state = lookup(model.sources, id),
-              binding = state?.binding,
-              candidate = state?.candidate
-            if (state === undefined || binding === undefined || candidate !== expected) return [undefined, model]
-            const receiver = lookup(model.sources, binding.target.id),
-              key = paneKey(binding.target.address)
-            if (receiver === undefined) return [undefined, model]
-            const next = { ...state, candidate: undefined }
-            if (model.occupants.includes(key))
-              return [
-                undefined,
-                {
-                  ...model,
-                  sources: {
-                    ...model.sources,
-                    [id]: { ...next, result: { _tag: "Failed", message: "Target already has a writer" } }
-                  }
-                }
-              ]
-            return [
-              { state, binding, candidate, receiver, key },
-              {
-                ...model,
-                occupants: [...model.occupants, key],
-                sources: {
-                  ...model.sources,
-                  [id]: { ...next, lastAttempt: { generation: binding.generation, result: { _tag: "Attached" } } }
-                }
-              }
-            ]
-          })
-          if (claim === undefined) return
+          const claim = yield* Ref.modify(ref, (model) => claimed(model, id, expected, delivery.route))
+          if (claim === undefined) return yield* Effect.asVoid(Effect.forkIn(redeliver(id), scope))
           const { binding, candidate, key, state } = claim
           const current = Effect.map(Ref.get(ref), (m) => {
             const s = lookup(m.sources, id),
@@ -144,33 +161,33 @@ export const makeController = (port: ControllerPort, epoch = "fixture") =>
             yes ? Effect.void : Effect.fail(new ControllerError({ message: "Source or binding changed" }))
           )
           const record = (result: DeliveryResult) =>
-            Effect.flatMap(current, (valid) =>
-              update(id, (s) =>
-                s.registration !== state.registration
-                  ? s
-                  : {
-                      ...s,
-                      lastAttempt:
-                        s.lastAttempt?.generation === binding.generation
-                          ? { generation: binding.generation, result }
-                          : s.lastAttempt,
-                      result: valid ? result : s.result
-                    }
+            Effect.map(Ref.get(ref), (m) => sourceCurrent(lookup(m.sources, id), claim)).pipe(
+              Effect.flatMap((valid) =>
+                update(id, (s) =>
+                  s.registration !== state.registration
+                    ? s
+                    : {
+                        ...s,
+                        lastAttempt:
+                          s.lastAttempt?.generation === binding.generation
+                            ? { generation: binding.generation, result }
+                            : s.lastAttempt,
+                        deferred: valid && result._tag === "Failed" ? candidate : undefined,
+                        result: valid ? result : s.result
+                      }
+                )
               )
             )
           const handoff = Effect.gen(function* () {
-            yield* port.verify(state.instance)
-            yield* port.verify(binding.target)
-            yield* port.ready(binding.target)
-            yield* port.verify(state.instance)
-            yield* port.verify(binding.target)
-            if (!(yield* current)) return
-            yield* Ref.set(write, true)
-            yield* port.paste(binding.target, notification(state.instance.id, candidate.outcome))
+            yield* observation.verify(state.instance)
+            yield* delivery.check(binding.target)
+            yield* observation.verify(state.instance)
             yield* requireCurrent
-            yield* port.verify(binding.target)
-            yield* requireCurrent
-            yield* port.enter(binding.target)
+            yield* delivery.submit(binding.target, {
+              text: notification(state.instance.id, candidate.outcome),
+              confirm: requireCurrent,
+              started: Ref.set(write, true)
+            })
             yield* record({ _tag: "HandedOff", outcome: candidate.outcome })
           })
           yield* restore(handoff).pipe(
@@ -178,21 +195,74 @@ export const makeController = (port: ControllerPort, epoch = "fixture") =>
               exit._tag === "Success"
                 ? Effect.void
                 : Effect.flatMap(Ref.get(write), (writing) =>
-                    record({ _tag: writing ? "Unknown" : "Failed", message: String(exit.cause) })
+                    record({ _tag: writing ? "Unknown" : "Failed", message: explain(Cause.squash(exit.cause)) })
                   )
             ),
             Effect.catchCause((cause) => (Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.void)),
             Effect.ensuring(Ref.update(ref, (m) => ({ ...m, occupants: m.occupants.filter((k) => k !== key) })))
           )
+          yield* Effect.forkIn(redeliver(id), scope)
         })
       )
+    // Only a notification refused before any terminal write is deferred. An uncertain write never is.
+    const retry = (id: string): Effect.Effect<boolean> =>
+      Effect.gen(function* () {
+        const pending = Effect.map(Ref.get(ref), (model) => lookup(model.sources, id))
+        const state = yield* pending
+        if (state?.deferred === undefined || state.binding === undefined) return false
+        const { binding, deferred } = state
+        const ready = yield* Effect.exit(
+          Effect.andThen(delivery.check(binding.target), observation.verify(state.instance))
+        )
+        if (ready._tag === "Success") {
+          yield* update(id, (now) =>
+            now.deferred === deferred ? { ...now, candidate: deferred, deferred: undefined } : now
+          )
+          yield* deliver(id, deferred)
+        }
+        return (yield* pending)?.deferred !== undefined
+      })
+    const retrying = yield* Ref.make<readonly string[]>([])
+    // A cleared draft or a recovered connection emits no event, so a deferred notification is also polled.
+    const redeliver = (id: string): Effect.Effect<void> =>
+      Effect.gen(function* () {
+        const first = yield* Ref.modify(retrying, (all) => (all.includes(id) ? [false, all] : [true, [...all, id]]))
+        if (!first) return
+        yield* Effect.gen(function* () {
+          let pause = redeliveryPause
+          do {
+            yield* Effect.sleep(pause)
+            pause = Math.min(pause + pause, longestRedeliveryPause)
+          } while (yield* retry(id))
+        }).pipe(Effect.ensuring(Ref.update(retrying, (all) => all.filter((value) => value !== id))))
+      })
     return {
       status,
+      review,
+      observeStop: (id) => Effect.andThen(acknowledgeStop(id), review(id)),
+      continue: continueWork,
+      assign: (id, reviewer, text) =>
+        Effect.gen(function* () {
+          const state = yield* status(id)
+          if (state.activity !== 0 || state.candidate !== undefined || state.result._tag !== "Attached")
+            return yield* Effect.fail(
+              new ControllerError({ message: "Worker has prior activity; first assignment refused" })
+            )
+          yield* acknowledgeStop(id)
+          return yield* continueWork(id, reviewer, yield* review(id), text)
+        }),
+      receiverReady: (id) =>
+        Effect.gen(function* () {
+          for (const [source, state] of Object.entries((yield* Ref.get(ref)).sources))
+            if (state.binding?.target.id === id && state.deferred !== undefined)
+              yield* Effect.forkIn(Effect.andThen(Effect.sleep(redeliveryPause), retry(source)), scope)
+        }),
       register: (instance) =>
         Ref.update(ref, (model): Model => {
+          const route = delivery.route(instance)
           const clean = Object.entries(model.sources).reduce(
             (m, [id, s]) =>
-              id === instance.id || paneKey(s.instance.address) === paneKey(instance.address) ? removed(m, id) : m,
+              id === instance.id || (route !== undefined && delivery.route(s.instance) === route) ? removed(m, id) : m,
             model
           )
           return {
@@ -214,12 +284,15 @@ export const makeController = (port: ControllerPort, epoch = "fixture") =>
             }
           }
         }),
+      describe: (instance) => update(instance.id, (state) => ({ ...state, instance })),
       remove: (id) => Ref.update(ref, (m) => removed(m, id)),
       detach: (id) => update(id, detached),
       attach: (source, target) =>
         Effect.gen(function* () {
           yield* status(source)
           const receiver = yield* status(target)
+          if (delivery.route(receiver.instance) === undefined)
+            return yield* Effect.fail(new ControllerError({ message: "An observed thread cannot be a reviewer" }))
           if (receiver.instance.kind === "pi")
             return yield* Effect.fail(new ControllerError({ message: "Pi is not a receiver" }))
           const model = yield* Ref.get(ref)
@@ -233,6 +306,7 @@ export const makeController = (port: ControllerPort, epoch = "fixture") =>
             const next = detached(s)
             return {
               ...next,
+              continuation: undefined,
               binding: { target: receiver.instance, generation: next.generation },
               result: { _tag: "Attached" }
             }
@@ -247,22 +321,28 @@ export const makeController = (port: ControllerPort, epoch = "fixture") =>
           yield* update(id, (s) => ({
             ...s,
             attribution: event.attribution ?? s.attribution,
-            ...("outcome" in event ? { candidate } : { activity: s.activity + 1, candidate: undefined })
+            ...("outcome" in event
+              ? { candidate, deferred: undefined, reviewed: undefined }
+              : {
+                  activity: s.activity + 1,
+                  candidate: undefined,
+                  deferred: undefined,
+                  reviewed: undefined,
+                  continuation: undefined
+                })
           }))
-          if (event.type === "settled" && candidate !== undefined) yield* Effect.forkIn(deliver(id, candidate), scope)
+          if (event.type === "settled" && candidate !== undefined) {
+            yield* acknowledgeStop(id)
+            yield* Effect.forkIn(deliver(id, candidate), scope)
+          }
         }),
       confirm: (id, kind, outcome) =>
         Effect.gen(function* () {
           const s = yield* status(id)
-          if (kind !== "pi" && s.instance.kind === kind && s.candidate?.outcome === outcome)
+          if (kind !== "pi" && s.instance.kind === kind && s.candidate?.outcome === outcome) {
+            yield* acknowledgeStop(id)
             yield* deliver(id, s.candidate)
+          }
         })
     } satisfies Controller
   })
-function notification(source: string, outcome: Outcome): string {
-  return `[nanny ${source}] Source stopped (${outcome}); task success is not implied. Read: nanny capture ${source}`
-}
-
-function lookup<A>(rows: Readonly<Record<string, A>>, key: string): A | undefined {
-  return Object.hasOwn(rows, key) ? rows[key] : undefined
-}
