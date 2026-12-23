@@ -1,0 +1,152 @@
+{
+  "date": "2026-12-23",
+  "result": "PASS",
+  "externalModelCalls": true,
+  "scope": "One disposable Claude Code worker supervised by one disposable Codex CLI in task-owned Rex panes, through a task-owned controller built from this base",
+  "base": "4fba6041cc5b0674bf7294ee24cfb770262c223d",
+  "versions": {
+    "claude": "2.1.357",
+    "codex": "0.179.0",
+    "rex": "1.0.1"
+  },
+  "method": "Recorded hook input, Rex program_status events and controller status, then derived every parent turn end from the logs. The Codex receiver was registered with a descriptor file, because its hooks were not trusted for this run.",
+  "turnEnds": [
+    {
+      "stillRunning": "nothing",
+      "launchedIn": "-",
+      "turnStartedBy": "any",
+      "turnEnds": 13,
+      "rootStatus": {
+        "done": 13
+      },
+      "noticesWhileAttached": {
+        "HandedOff": 5
+      }
+    },
+    {
+      "stillRunning": "subagent",
+      "launchedIn": "either",
+      "turnStartedBy": "any",
+      "turnEnds": 6,
+      "rootStatus": {
+        "working": 6
+      },
+      "noticesWhileAttached": {
+        "none": 2
+      }
+    },
+    {
+      "stillRunning": "shell",
+      "launchedIn": "this turn",
+      "turnStartedBy": "typed prompt",
+      "turnEnds": 9,
+      "rootStatus": {
+        "working": 9
+      },
+      "noticesWhileAttached": {
+        "none": 4
+      }
+    },
+    {
+      "stillRunning": "shell: python3 -m http.server",
+      "launchedIn": "this turn",
+      "turnStartedBy": "typed prompt",
+      "turnEnds": 2,
+      "rootStatus": {
+        "done": 2
+      },
+      "noticesWhileAttached": {
+        "HandedOff": 1
+      }
+    },
+    {
+      "stillRunning": "shell",
+      "launchedIn": "an earlier turn",
+      "turnStartedBy": "completion report",
+      "turnEnds": 1,
+      "rootStatus": {
+        "working": 1
+      },
+      "noticesWhileAttached": {}
+    },
+    {
+      "stillRunning": "shell",
+      "launchedIn": "an earlier turn",
+      "turnStartedBy": "typed prompt",
+      "turnEnds": 3,
+      "rootStatus": {
+        "done": 3
+      },
+      "noticesWhileAttached": {
+        "Failed": 1,
+        "HandedOff": 1
+      }
+    },
+    {
+      "stillRunning": "queued prompt",
+      "launchedIn": "-",
+      "turnStartedBy": "completion report",
+      "turnEnds": 1,
+      "rootStatus": {
+        "working": 1
+      },
+      "noticesWhileAttached": {}
+    }
+  ],
+  "wakeups": {
+    "completionReportsObserved": 16,
+    "startedNewParentTurn": true,
+    "firedUserPromptSubmit": true,
+    "sameSessionId": true
+  },
+  "interrupt": {
+    "key": "Escape through Rex",
+    "stopHook": false,
+    "interruptHook": true,
+    "rootStatus": "idle",
+    "candidateOutcome": "unknown",
+    "trials": 1
+  },
+  "supervisedFixture": {
+    "kind": "finite messaging fixture with a made-up metric; no model was trained",
+    "budgetRuns": 3,
+    "recordedRuns": 3,
+    "notices": 3,
+    "continuationsFromSupervisor": 2,
+    "instructionsAfterBudget": 0
+  },
+  "supervisedSubagents": {
+    "subagents": 2,
+    "parentTurns": 3,
+    "sessions": 1,
+    "notices": 1,
+    "noticeSentAfter": "the parent turn that handled the last report",
+    "trials": 1
+  },
+  "noticeDuringRun": {
+    "supervisorReply": "Completion is pending. No instruction sent.",
+    "secondNoticeAfterWakeTurn": true,
+    "secondReplySummary": "Reported that the three-run budget was exceeded by a separately requested fourth run, and declined to certify compliance. The test had requested that run.",
+    "trials": 1
+  },
+  "compaction": {
+    "agents": "Claude worker and Claude supervisor",
+    "command": "/compact",
+    "sessionIdChanged": false,
+    "withoutSessionStartMatcher": "worker registered again, attachment dropped",
+    "withMatcher": {
+      "matcher": "startup|resume|clear|fork",
+      "result": "registration and attachment kept"
+    },
+    "trialsEach": 1
+  },
+  "limitations": [
+    "Small samples on one version of each program. Claude Code does not document when a background shell command leaves the root status at done.",
+    "One notice was refused although the Codex prompt was empty. See https://github.com/dearlordylord/robonanny/issues/7.",
+    "One notice was refused because a new Claude supervisor showed its suggested prompt. See https://github.com/dearlordylord/robonanny/issues/12.",
+    "The supervised fixture did not cover an agent that loops on its own, a blocked agent, a user stop, or a time limit.",
+    "An endless background command produced no notice while it ran. See https://github.com/dearlordylord/robonanny/issues/8.",
+    "After each of 7 handoffs, the top-level result in nanny status stayed Attached. See https://github.com/dearlordylord/robonanny/issues/9.",
+    "The compaction trials used a manual /compact in a Claude worker. Automatic compaction, a compacting supervisor, and Codex were not tested. See https://github.com/dearlordylord/robonanny/issues/10."
+  ]
+}
