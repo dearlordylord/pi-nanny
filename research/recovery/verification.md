@@ -23,3 +23,9 @@ Follow-up implementation:
 - `pnpm package`: Mac ARM64 executable compiled; Linux ARM64 runtime download failed extraction. No complete release manifest or Linux qualification claimed.
 - Commits are now operator-owned per user instruction.
 - Final `pnpm check`: passed, including formatting, restrictions, complexity, cycles, duplication and all 58 offline tests.
+
+P4 follow-up: removed Python subprocesses from Docker inspection and attestation.
+Added versioned CLI helper with fixed marker operations and absolute container
+executable configuration. Added invalid-operation tests. Typecheck, build and
+lifecycle probe pass. Live Docker marker/cleanup/ownership qualification remains
+pending. Updated P7 moving-reviewer acceptance was read; it is not implemented.

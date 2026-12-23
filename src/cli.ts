@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { containerHelper } from "./container-helper.js"
 import { runtimeHook } from "./enrollment.js"
 import { readFile as readFileCallback } from "node:fs"
 import { Data, Effect, Layer, Schema } from "effect"
@@ -57,6 +58,7 @@ function request(args: readonly string[]): Effect.Effect<Request, unknown> {
   })
 }
 function main(args: readonly string[]) {
+  if (args[0] === "container-helper") return containerHelper(args.slice(1))
   return Effect.gen(function* () {
     if (args[0] === "runtime-hook" && args[1] !== undefined) {
       yield* runtimeHook(

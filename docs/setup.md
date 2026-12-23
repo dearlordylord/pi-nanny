@@ -178,3 +178,13 @@ The low-level commands `nanny hook ID start`, `nanny hook ID working`, `nanny ho
 ## Delivery failures
 
 Run `nanny status worker` to inspect a failed handoff. See [delivery limits](../README.md#delivery-limits) and [design decisions](decisions.md) before attempting it again.
+
+### Container executable for identity checks
+
+Set `NANNY_CONTAINER_EXECUTABLE` on the controller to the absolute path of the
+packaged Linux `nanny` executable inside participating containers. The helper
+inspects `/proc` and emits fixed Rex attestation markers; Python is no longer
+required. Containers must use that same executable path. The executable must
+match the controller's helper protocol. Live Docker qualification of this helper
+is pending; existing live installations should retain their qualified release
+until that check passes.

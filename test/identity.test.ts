@@ -1,3 +1,4 @@
+import { containerHelper } from "../src/container-helper.js"
 import assert from "node:assert/strict"
 import { effectTest } from "./effect-test.js"
 import { Effect, Exit } from "effect"
@@ -49,5 +50,18 @@ effectTest(
       )
     )
     yield* verifyNativePane({ ...instance, identity: { ...instance.identity, pid: 1 } }, rex)
+  })
+)
+effectTest(
+  "container helper rejects arbitrary terminal input and invalid process paths",
+  Effect.gen(function* () {
+    for (const args of [
+      ["inspect", "../1"],
+      ["mark", "/tmp/terminal", "hello"],
+      ["mark", "/dev/pts/1", "hello"],
+      ["paste", "/dev/pts/1", "hello"]
+    ]) {
+      assert.ok(Exit.isFailure(yield* Effect.exit(containerHelper(args))))
+    }
   })
 )

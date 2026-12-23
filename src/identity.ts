@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto"
-import { Context, Data, Effect, Layer, Schema } from "effect"
+import { Config, Context, Data, Effect, Layer, Schema } from "effect"
 import type { RegisteredInstance, VerifiedProcessIdentity } from "./model.js"
 import { Rex } from "./rex.js"
 import type { RexApi } from "./rex.js"
@@ -9,6 +9,8 @@ export class IdentityFailure extends Data.TaggedError("IdentityFailure")<{ reado
 const nonceBytes = 32
 const Container = Schema.Array(Schema.Struct({ Id: Schema.String }))
 const Runtime = Schema.Struct({
+  protocol: Schema.Literal(1),
+  alive: Schema.Literal(true),
   start: Schema.String,
   executable: Schema.String,
   tty: Schema.String,
@@ -21,11 +23,13 @@ const Processes = Schema.Struct({
   foreground: Schema.NullOr(Schema.Struct({ pid: Schema.Number, name: Schema.String })),
   child: Schema.NullOr(Schema.Struct({ pid: Schema.Number, name: Schema.String }))
 })
-const inspectScript = `import os,sys,json
-p=sys.argv[1]
-s=open('/proc/'+p+'/stat').read().rsplit(')',1)[1].split()
-if s[0]=='Z': raise RuntimeError('exited process')
-print(json.dumps(dict(start=s[19],executable=os.readlink('/proc/'+p+'/exe'),tty=os.readlink('/proc/'+p+'/fd/0'),args=open('/proc/'+p+'/cmdline').read().replace(chr(0),' '))))`
+const helperPath = Config.String("NANNY_CONTAINER_EXECUTABLE").pipe(
+  Effect.flatMap((path) =>
+    path.startsWith("/")
+      ? Effect.succeed(path)
+      : Effect.fail(new IdentityFailure({ message: "Container executable must be absolute" }))
+  )
+)
 const dockerRuntime = Effect.fn("dockerRuntime")(function* (identity: VerifiedProcessIdentity) {
   if (identity._tag !== "Docker")
     return yield* Effect.fail(new IdentityFailure({ message: "Expected Docker identity" }))
@@ -34,7 +38,14 @@ const dockerRuntime = Effect.fn("dockerRuntime")(function* (identity: VerifiedPr
   if (containers.length !== 1 || containers[0]?.Id !== identity.containerId)
     return yield* Effect.fail(new IdentityFailure({ message: "Container changed" }))
   return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Runtime))(
-    yield* command("docker", ["exec", identity.containerId, "python3", "-c", inspectScript, String(identity.pid)])
+    yield* command("docker", [
+      "exec",
+      identity.containerId,
+      yield* helperPath,
+      "container-helper",
+      "inspect",
+      String(identity.pid)
+    ])
   )
 })
 export const nativeSnapshot = Effect.fn("nativeSnapshot")(function* (pid: number) {
@@ -71,21 +82,17 @@ export const verifyNativePane = Effect.fn("verifyNativePane")(function* (instanc
   if (process.foreground?.pid !== instance.identity.pid && process.child?.pid !== instance.identity.pid)
     return yield* Effect.fail(new IdentityFailure({ message: "Runtime is not in selected pane" }))
 })
-const outputScript = `import os,sys
-f=os.open(sys.argv[1],os.O_WRONLY|os.O_NOCTTY)
-try: os.write(f,bytes.fromhex(sys.argv[2]))
-finally: os.close(f)`
-const emit = Effect.fn("emit")(function* (instance: RegisteredInstance, text: string) {
+const emit = Effect.fn("emit")(function* (instance: RegisteredInstance, nonce?: string) {
   if (instance.identity._tag !== "Docker")
     return yield* Effect.fail(new IdentityFailure({ message: "Expected Docker identity" }))
   yield* command("docker", [
     "exec",
     instance.identity.containerId,
-    "python3",
-    "-c",
-    outputScript,
+    yield* helperPath,
+    "container-helper",
+    nonce === undefined ? "clear" : "mark",
     instance.identity.tty,
-    Buffer.from(text).toString("hex")
+    ...(nonce === undefined ? [] : [nonce])
   ])
 })
 export const attest = Effect.fn("attest")(function* (instance: RegisteredInstance, rex: RexApi) {
@@ -93,10 +100,7 @@ export const attest = Effect.fn("attest")(function* (instance: RegisteredInstanc
   if (instance.identity._tag === "Native") return
   const nonce = randomBytes(nonceBytes).toString("base64")
   const challenge = Effect.gen(function* () {
-    yield* emit(
-      instance,
-      `\u001b]7501;state=idle:id=nanny-attest:app=nanny:msg=${Buffer.from(nonce).toString("base64")}\u001b\\`
-    )
+    yield* emit(instance, nonce)
     const raw = yield* rex.request(instance.address, { type: "status" })
     const status = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Status))(raw)
     if (!status.records.some((record) => record.id === "nanny-attest" && record.msg === nonce))
@@ -106,7 +110,7 @@ export const attest = Effect.fn("attest")(function* (instance: RegisteredInstanc
   yield* Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
       const result = yield* Effect.exit(restore(challenge))
-      yield* emit(instance, "\u001b]7501;state=clear:id=nanny-attest\u001b\\")
+      yield* emit(instance)
       return yield* result
     })
   )
