@@ -1,0 +1,28 @@
+import test from "node:test"
+import { Cause, Effect, Fiber } from "effect"
+import type { Scope } from "effect"
+
+export function effectTest(name: string, effect: Effect.Effect<void, unknown, Scope.Scope>) {
+  Effect.runFork(
+    Effect.tryPromise(() =>
+      test(name, (context, done) => {
+        const fiber = Effect.runFork(
+          Effect.matchCauseEffect(Effect.scoped(effect), {
+            onFailure: (cause) => Effect.sync(() => done(new Error(Cause.pretty(cause)))),
+            onSuccess: () => Effect.sync(() => done())
+          })
+        )
+        context.after(() => {
+          Effect.runFork(Fiber.interrupt(fiber))
+        })
+      })
+    ).pipe(
+      Effect.catchCause((cause) =>
+        Effect.sync(() => {
+          process.stderr.write(Cause.pretty(cause))
+          process.exitCode = 1
+        })
+      )
+    )
+  )
+}

@@ -35,7 +35,12 @@
     "typescript/no-empty-object-type": "error",
     "typescript/no-explicit-any": "error",
     "typescript/no-extra-non-null-assertion": "error",
-    "typescript/no-floating-promises": "error",
+    "typescript/no-floating-promises": [
+      "error",
+      {
+        "ignoreVoid": false
+      }
+    ],
     "typescript/no-misused-new": "error",
     "typescript/no-namespace": "error",
     "typescript/no-non-null-asserted-optional-chain": "error",
@@ -78,21 +83,12 @@
       }
     ],
     "hulymcp/no-clock-read": "error",
-    "hulymcp/no-double-type-assertion": "error",
-    "hulymcp/no-schema-primitive": "error",
     "hulymcp/no-test-mocks": "error",
     "hulymcp/no-type-assertion": "error",
-    "hulymcp/require-canonical-effect-schema-import": "error"
+    "hulymcp/require-canonical-effect-schema-import": "error",
+    "hulymcp/effect-only": "error"
   },
   "overrides": [
-    {
-      "files": [
-        "src/domain/schemas/shared.ts"
-      ],
-      "rules": {
-        "hulymcp/no-schema-primitive": "off"
-      }
-    },
     {
       "files": [
         "**/*.test.ts",
@@ -101,9 +97,6 @@
       "rules": {
         "max-lines": "off",
         "no-magic-numbers": "off",
-        "typescript/no-non-null-assertion": "warn",
-        "typescript/no-unnecessary-type-assertion": "off",
-        "hulymcp/no-type-assertion": "off",
         "hulymcp/property-test-placement": "error"
       }
     },

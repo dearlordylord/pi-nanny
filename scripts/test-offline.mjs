@@ -22,8 +22,8 @@ try {
     env: { ...process.env, PATH: `${directory}${delimiter}${process.env.PATH}`, NANNY_OFFLINE_LOG: log }
   })
   const attempts = readFileSync(log, "utf8")
-  if (attempts.length > 0) throw new Error(`Tests invoked live I/O commands:\n${attempts}`)
-  process.exitCode = result.status ?? 1
+  if (attempts.length > 0) process.stderr.write(`Tests invoked live I/O commands:\n${attempts}`)
+  process.exitCode = attempts.length > 0 ? 1 : (result.status ?? 1)
 } finally {
   rmSync(directory, { force: true, recursive: true })
 }

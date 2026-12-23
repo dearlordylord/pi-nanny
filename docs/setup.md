@@ -45,6 +45,8 @@ nanny serve 7391
 
 The server listens on `127.0.0.1`. Clients use `NANNY_URL`, which defaults to `http://127.0.0.1:7391`. The controller stores registrations and attachments in memory. After a restart, register and attach both agents again.
 
+Set `NANNY_*` before launching the agent. Environment configuration is captured on its first read, and empty values count as unset. Restart the process to reload it.
+
 ## Configure each pane
 
 Read `rex hosts --json` on the Mac and copy the Mac server's `home.endpoint`. Use Rex's explicit session and block IDs for the intended agent pane. A background process can serve several panes, so inherited `REX_BLOCK` and `rex whoami` do not establish the pane's identity.
@@ -120,9 +122,7 @@ export NANNY_CONFIG=/absolute/path/worker.json
 pi -e /absolute/path/robonanny/src/extension.ts
 ```
 
-The extension registers its process and sends lifecycle events to the controller. Pi is a source only. Its `agent_settled` event confirms waiting but does not establish whether the task succeeded.
-
-`NANNY_INSTANCE` can select an already registered Pi instance instead of a config file. Each Pi session revalidates that descriptor and obtains a fresh registration token.
+`NANNY_INSTANCE` can select an already registered Pi instance instead of a config file.
 
 ### Docker agents
 
@@ -135,8 +135,6 @@ export NANNY_URL=http://host.docker.internal:7391
 ```
 
 The client accepts this hostname, but reachability depends on the Docker networking setup. The controller still binds Mac loopback. This configuration does not add support for another machine's Rex server.
-
-Enrollment verifies the inner agent process, its terminal, and the Mac pane's outer owner. It then emits a temporary output-only OSC challenge to prove correspondence with that exact Rex pane. It does not type a challenge into the agent's prompt.
 
 ## Give the supervisor a goal
 
@@ -167,26 +165,16 @@ nanny attach worker reviewer
 nanny status worker
 ```
 
-Status returns JSON with the registered instance, binding, and delivery result. Attaching an already idle source does not send a notification. After the source next stops and waiting is confirmed, RoboNanny attempts one notification to an idle receiver with an empty prompt.
-
-The receiver gets a prompt in this format:
-
-```text
-[nanny worker] Source stopped (unknown); task success is not implied. Read: nanny capture worker
-```
-
-The outcome can be `completed`, `failed`, `interrupted`, or `unknown`. `capture` reads the current pane through the Mac controller after identity verification. It does not require the receiver to access the source's Rex socket.
+Attachment takes effect on the worker's next stop. The receiver needs an idle, empty prompt. It does not need access to the worker's Rex socket to run `nanny capture worker`.
 
 Detach with `nanny detach worker`. Pi also supports `/nanny attach reviewer`, `/nanny status`, and `/nanny detach` inside its TUI.
 
 ## Manual integration
 
-`nanny register /absolute/path/instance.json` registers a descriptor with an explicit process identity. The file must match [RegisteredInstance](../src/model.ts). Native identity includes PID, process start time, the executable reported by `lsof`, and TTY. Docker identity includes the container ID and inner process details. The controller independently verifies the descriptor.
+For a custom integration, use `nanny register /absolute/path/instance.json` with a descriptor matching [RegisteredInstance](../src/model.ts).
 
 The low-level commands `nanny hook ID start`, `nanny hook ID working`, `nanny hook ID stop OUTCOME`, and `nanny hook ID settled OUTCOME` accept explicit integration events. Use `runtime-hook` for Codex and Claude payloads. A `Stop` candidate alone does not confirm waiting.
 
 ## Delivery failures
 
-A busy receiver, a draft, or an unrecognized prompt produces a visible failure in `nanny status`. There is no queue or automatic retry. Failures after input may have reached the terminal are recorded as `Unknown` and are never replayed automatically.
-
-User input can race the separate paste and Enter operations. A successful terminal handoff does not confirm agent receipt. Same-PID, same-binary exec is outside the qualified identity guarantee. See [the implementation sketch](implementation-sketch.md) for process and delivery boundaries.
+Run `nanny status worker` to inspect a failed handoff. See [delivery limits](../README.md#delivery-limits) and [design decisions](decisions.md) before attempting it again.

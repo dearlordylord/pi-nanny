@@ -10,7 +10,7 @@ RoboNanny gives Pi, Codex CLI, and Claude Code a supervising agent in [Rex](http
 
 For example, attach a Pi worker to a Claude Code supervisor. When Pi stops, Claude receives a prompt with `nanny capture worker`. It can check what Pi did against your goal and use Rex to give Pi the next instruction.
 
-RoboNanny requires Rex and an explicitly started Mac controller. The controller checks both agents' processes, watches for stop events, and submits the notification through the Rex CLI.
+RoboNanny requires Rex and a controller running on your Mac.
 
 ## Supported agents
 
@@ -65,7 +65,7 @@ Registrations and attachments stay in memory. After a controller restart, regist
 
 ## Adding another agent
 
-Support for another agent requires code to verify its process and detect when it stops. A receiver also needs an adapter that recognizes its empty prompt. The controller keeps registration, bindings, and delivery separate from these runtime checks.
+Support for another agent requires runtime qualification, including its lifecycle events and terminal UI.
 
 There is no installable agent-plugin API. See [adding an agent](docs/adding-an-agent.md) for the current extension points and required checks.
 
@@ -76,6 +76,4 @@ pnpm check
 pnpm build
 ```
 
-Ordinary tests use injected Rex and process-identity services. They reject live Rex, Docker, and process-inspection commands. Real terminal qualification is separate and opt-in.
-
-See [the implementation sketch](docs/implementation-sketch.md), [check selection](CHECKS.md), and [brand assets](assets/mascot/README.md).
+See [verification](CHECKS.md), [design decisions](docs/decisions.md), and [brand assets](assets/mascot/README.md).

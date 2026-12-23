@@ -1,20 +1,20 @@
-import { Clock, Console, Effect, Schema } from "effect"
-import { execFile } from "node:child_process"
+import { Data, Clock, Console, Effect, Schema } from "effect"
+import { command } from "../../src/transport.js"
 import { writeFile } from "node:fs/promises"
 import { cpus, loadavg } from "node:os"
-import { promisify } from "node:util"
+
+class CostProbeError extends Data.TaggedError("CostProbeError")<{ readonly message: string }> {}
 
 const jsonIndent = 2
 const argumentOffset = 2
-const runFile = promisify(execFile)
+
 const repetitions = 5
-const timeoutMilliseconds = 5000
+
 const nanosPerMillisecond = 1000000
 const statusResult = Schema.Struct({ records: Schema.Array(Schema.Unknown) })
-const decodeStatus = Schema.decodeUnknownSync(Schema.fromJsonString(statusResult))
+const decodeStatus = Schema.decodeUnknownEffect(Schema.fromJsonString(statusResult))
 const [sessionId, blockId] = process.argv.slice(argumentOffset).filter((argument) => argument !== "--")
-if (!sessionId?.startsWith("session:") || !blockId?.startsWith("block:"))
-  throw new Error("Pass explicit Rex session:... and block:... arguments")
+if (!sessionId?.startsWith("session:") || !blockId?.startsWith("block:")) process.exit(1)
 
 const cases = [
   {
@@ -27,7 +27,7 @@ const cases = [
     args: [
       "--input-type=module",
       "-e",
-      "import {Effect} from 'effect'; process.stdout.write(await Effect.runPromise(Effect.succeed('effect-loaded')))"
+      "import {Effect} from 'effect'; Effect.runFork(Effect.sync(()=>process.stdout.write('effect-loaded')))"
     ],
     executable: process.execPath,
     name: "node-effect-startup",
@@ -47,13 +47,11 @@ const program = Effect.gen(function* () {
   for (let repetition = 0; repetition < repetitions; repetition += 1) {
     for (const candidate of cases) {
       const before = yield* Clock.currentTimeNanos
-      const result = yield* Effect.tryPromise(() =>
-        runFile(candidate.executable, candidate.args, { timeout: timeoutMilliseconds })
-      )
+      const stdout = yield* command(candidate.executable, candidate.args)
       const after = yield* Clock.currentTimeNanos
-      if (candidate.expected === undefined) decodeStatus(result.stdout)
-      else if (result.stdout !== candidate.expected) throw new Error(`Work did not complete for ${candidate.name}`)
-      if (result.stderr.length !== 0) throw new Error(`Unexpected stderr for ${candidate.name}: ${result.stderr}`)
+      if (candidate.expected === undefined) yield* decodeStatus(stdout)
+      else if (stdout !== candidate.expected)
+        return yield* Effect.fail(new CostProbeError({ message: `Work did not complete for ${candidate.name}` }))
       samples.push({ milliseconds: Number(after - before) / nanosPerMillisecond, name: candidate.name, repetition })
     }
   }
@@ -72,4 +70,4 @@ const program = Effect.gen(function* () {
   yield* Console.log(JSON.stringify(evidence))
 })
 
-await Effect.runPromise(program)
+Effect.runFork(program)

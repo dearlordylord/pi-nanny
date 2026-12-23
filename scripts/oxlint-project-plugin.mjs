@@ -2,30 +2,7 @@ const report = (context, node, message) => {
   context.report({ node, message })
 }
 
-const reportRestricted = (context, node, message) => {
-  const lines = context.sourceCode.text.split(/\r?\n/)
-  const lineIndex = node.loc.start.line - 1
-  const previousLine = lines[lineIndex - 1] ?? ""
-  const currentLine = lines[lineIndex] ?? ""
-  let nextLineSuppression = false
-  for (let cursor = lineIndex - 1; cursor >= 0; cursor--) {
-    const candidate = lines[cursor]?.trim() ?? ""
-    if (candidate === "" || candidate === "(") continue
-    nextLineSuppression = candidate.includes("eslint-disable-next-line") && candidate.includes("no-restricted-syntax")
-    break
-  }
-  const prefix = lines.slice(0, lineIndex + 1).join("\n")
-  const disableMatches = [...prefix.matchAll(/eslint-disable(?!-(?:line|next-line))[^\n]*no-restricted-syntax/g)]
-  const enableMatches = [...prefix.matchAll(/eslint-enable[^\n]*no-restricted-syntax/g)]
-  const lastDisable = disableMatches.at(-1)?.index ?? -1
-  const lastEnable = enableMatches.at(-1)?.index ?? -1
-  const suppressed =
-    nextLineSuppression ||
-    (previousLine.includes("eslint-disable-next-line") && previousLine.includes("no-restricted-syntax")) ||
-    (currentLine.includes("eslint-disable-line") && currentLine.includes("no-restricted-syntax")) ||
-    lastDisable > lastEnable
-  if (!suppressed) report(context, node, message)
-}
+const reportRestricted = report
 
 const memberName = (node) => {
   if (node.computed && node.property.type === "Literal") return node.property.value
@@ -124,35 +101,6 @@ const noClockRead = {
   })
 }
 
-const noDoubleTypeAssertion = {
-  create: (context) => ({
-    TSAsExpression: (node) => {
-      if (node.expression.type === "TSAsExpression") {
-        reportRestricted(
-          context,
-          node,
-          "Double type assertions require an explicit Oxlint suppression with justification."
-        )
-      }
-    }
-  })
-}
-
-const noSchemaPrimitive = {
-  create: (context) => ({
-    MemberExpression: (node) => {
-      if (memberName(node) === "NonNegativeInt") {
-        reportRestricted(context, node, "Use NonNegativeInteger from src/domain/schemas/shared.ts.")
-      }
-    },
-    Property: (node) => {
-      if (node.parent?.type === "ObjectPattern" && memberName({ ...node, property: node.key }) === "NonNegativeInt") {
-        reportRestricted(context, node, "Do not destructure NonNegativeInt; use the shared NonNegativeInteger schema.")
-      }
-    }
-  })
-}
-
 const forbiddenViMembers = new Set([
   "clearAllMocks",
   "doMock",
@@ -229,22 +177,137 @@ const requireCanonicalEffectSchemaImport = {
         }
         if (
           specifier.type === "ImportSpecifier" &&
-          isIdentifier(specifier.imported, "Schema") &&
-          !isIdentifier(specifier.local, "Schema")
+          ["Effect", "Schema"].includes(specifier.imported.name) &&
+          !isIdentifier(specifier.local, specifier.imported.name)
         ) {
-          reportRestricted(context, specifier, "Do not alias Schema imports from Effect.")
+          reportRestricted(context, specifier, "Do not alias Effect or Schema namespace imports.")
         }
       }
     }
   })
 }
 
+const effectOnly = {
+  create: (context) => {
+    const reject = (node, message) => report(context, node, message)
+    const checkFunction = (node) => {
+      if (node.async) reject(node, "Use Effect instead of async functions.")
+    }
+    return {
+      Program: (node) => {
+        for (const comment of context.sourceCode.getAllComments()) {
+          if (/\b(?:eslint|oxlint)-disable\b/.test(comment.value))
+            reject(node, "Lint suppression directives are prohibited; fix the violation.")
+        }
+        if (!context.filename.endsWith("/src/pi-sdk.ts")) return
+        const text = context.sourceCode.text
+        const canonical =
+          /^import \{ Effect \} from ["']effect["'];?\s*export const piCommand = \(effect: Effect\.Effect<void, unknown>\) => Effect\.runPromise\(effect\);?\s*$/u
+        if (!canonical.test(text.trim()))
+          reject(node, "Pi SDK bridge must contain only the approved piCommand adapter.")
+      },
+      FunctionDeclaration: checkFunction,
+      FunctionExpression: checkFunction,
+      ArrowFunctionExpression: checkFunction,
+      AwaitExpression: (node) => reject(node, "Use yield* Effect instead of await."),
+      ThrowStatement: (node) => reject(node, "Use typed Effect failures instead of throw."),
+      Identifier: (node) => {
+        if (node.name === "Promise" || node.name === "PromiseLike")
+          reject(node, "Authored Promise APIs are prohibited.")
+        if (["Effect", "Schema", "globalThis"].includes(node.name)) {
+          const parent = node.parent
+          if (parent.type === "ImportSpecifier" || parent.type === "TSQualifiedName") return
+          if (parent.type === "MemberExpression" && parent.object === node) return
+          reject(node, "Namespace value escapes are prohibited; access Effect and Schema directly.")
+        }
+      },
+      ImportDeclaration: (node) => {
+        if (["effect/Effect", "effect/Schema"].includes(node.source.value))
+          reject(node, "Import the canonical Effect and Schema namespaces from effect.")
+      },
+      ExportSpecifier: (node) => {
+        const name = node.local.name ?? node.local.value
+        if (
+          [
+            "runPromise",
+            "runPromiseExit",
+            "decodeUnknownSync",
+            "decodeSync",
+            "encodeSync",
+            "encodeUnknownSync"
+          ].includes(name)
+        )
+          reject(node, "Restricted Effect API re-exports are prohibited.")
+      },
+      ImportSpecifier: (node) => {
+        const name = node.imported.name ?? node.imported.value
+        if (
+          [
+            "runPromise",
+            "runPromiseExit",
+            "decodeUnknownSync",
+            "decodeSync",
+            "encodeSync",
+            "encodeUnknownSync"
+          ].includes(name)
+        )
+          reject(node, "Restricted Effect API imports are prohibited.")
+      },
+      Property: (node) => {
+        if (node.parent?.type !== "ObjectPattern") return
+        const name = node.key.name ?? node.key.value
+        if (
+          [
+            "runPromise",
+            "runPromiseExit",
+            "decodeUnknownSync",
+            "decodeSync",
+            "encodeSync",
+            "encodeUnknownSync"
+          ].includes(name)
+        )
+          reject(node, "Restricted Effect API destructuring is prohibited.")
+      },
+      MemberExpression: (node) => {
+        if (
+          node.computed &&
+          node.property.type !== "Literal" &&
+          ["Effect", "Schema", "globalThis"].includes(node.object.name)
+        )
+          reject(node, "Dynamic Effect namespace access is prohibited.")
+        const name = memberName(node)
+        if (["Promise", "PromiseLike"].includes(name) && ["globalThis", "window", "self"].includes(node.object.name))
+          reject(node, "Authored Promise APIs are prohibited.")
+        if (["runPromise", "runPromiseExit"].includes(name)) {
+          if (context.filename.endsWith("/src/pi-sdk.ts") && name === "runPromise") return
+          reject(node, "Promise runners are restricted to the exact Pi SDK bridge.")
+        }
+        if (["decodeUnknownSync", "decodeSync", "encodeSync", "encodeUnknownSync"].includes(name))
+          reject(node, "Use effectful schema parsing instead of throwing synchronous decoders.")
+      },
+      TSAsExpression: (node) => {
+        if (!(node.typeAnnotation.type === "TSTypeReference" && isIdentifier(node.typeAnnotation.typeName, "const")))
+          reject(node, "Type assertions are prohibited.")
+      },
+      TSTypeAssertion: (node) => reject(node, "Type assertions are prohibited."),
+      TSNonNullExpression: (node) => reject(node, "Non-null assertions are prohibited."),
+      ClassExpression: (node) =>
+        reject(node, "Business classes are prohibited; use Effect services and explicit state."),
+      ClassDeclaration: (node) => {
+        const base = node.superClass
+        const text = base === null ? "" : context.sourceCode.getText(base)
+        if (!/^(?:Context\.Service|Data\.TaggedError)\s*(?:<|\()/u.test(text) || node.body.body.length !== 0)
+          reject(node, "Business classes are prohibited; use Effect services and explicit state.")
+      }
+    }
+  }
+}
+
 export default {
   meta: { name: "hulymcp" },
   rules: {
+    "effect-only": effectOnly,
     "no-clock-read": noClockRead,
-    "no-double-type-assertion": noDoubleTypeAssertion,
-    "no-schema-primitive": noSchemaPrimitive,
     "no-test-mocks": noTestMocks,
     "no-type-assertion": noTypeAssertion,
     "property-test-placement": propertyTestPlacement,

@@ -1,6 +1,6 @@
 # RoboNanny brand assets
 
-The blue plush bunny is RoboNanny's mascot. `bunny.svg` is the editable vector master. It has five flat colors, ordinary SVG paths and strokes, and an accessible title and description.
+The blue plush bunny is RoboNanny's mascot. Edit `bunny.svg` and regenerate the exports below.
 
 | File | Use |
 | --- | --- |

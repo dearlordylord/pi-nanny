@@ -1,163 +1,177 @@
 import { randomUUID } from "node:crypto"
-import { Controller } from "./controller.js"
-import type { ControllerPort, SourceEvent } from "./controller.js"
-import { Effect } from "effect"
+import { Data, Effect, Ref } from "effect"
+import { makeController } from "./controller.js"
+import type { SourceEvent } from "./controller.js"
 import { Identity } from "./identity.js"
 import { Rex } from "./rex.js"
 import type { Outcome, RegisteredInstance, SourceState, VerifiedProcessIdentity } from "./model.js"
 import { paneKey } from "./model.js"
 import { receiverPort, statusRecords, subscribe } from "./runtime.js"
 import type { StatusRecord, TerminalEvent } from "./runtime.js"
-const lastRecord = -1
+export class ServiceError extends Data.TaggedError("ServiceError")<{ readonly message: string }> {}
 interface Listener {
   readonly instance: RegisteredInstance
-  close: () => void
-  active: boolean
-  storingCandidates: number
-  floor: string
+  readonly token: number
+  readonly close: () => void
+  readonly active: boolean
+  readonly storing: number
+  readonly floor: string
 }
-interface ServiceIO {
-  readonly delivery: ControllerPort
-  readonly attest: (instance: RegisteredInstance) => Promise<void>
-  readonly verify: (instance: RegisteredInstance) => Promise<void>
-  readonly owner: (instance: RegisteredInstance) => Promise<RegisteredInstance>
-  readonly statuses: (instance: RegisteredInstance) => Promise<readonly StatusRecord[]>
-  readonly subscribe: (
-    instance: RegisteredInstance,
-    receive: (event: TerminalEvent) => void,
-    failed: () => void
-  ) => Promise<() => void>
-  readonly capture: (instance: RegisteredInstance) => Promise<string>
-}
-export class Service {
-  readonly controller: Controller
-  constructor(private readonly io: ServiceIO) {
-    this.controller = new Controller(io.delivery, randomUUID())
+const lastRecord = -1
+const fail = (message: string) => Effect.fail(new ServiceError({ message }))
+export const makeService = Effect.gen(function* () {
+  const rex = yield* Rex
+  const identity = yield* Identity
+  const scope = yield* Effect.scope
+  const controller = yield* makeController(receiverPort(rex, identity.verify), randomUUID())
+  const entries = yield* Ref.make<Readonly<Record<string, Listener>>>({})
+  const locks = yield* Ref.make<readonly string[]>([])
+  const serial = yield* Ref.make(0)
+  const get = (id: string) => Ref.get(entries).pipe(Effect.map((rows) => lookup(rows, id)))
+  const update = (entry: Listener, f: (row: Listener) => Listener) =>
+    Ref.update(entries, (rows) => {
+      const row = lookup(rows, entry.instance.id)
+      return row?.token === entry.token ? { ...rows, [entry.instance.id]: f(row) } : rows
+    })
+  const remove = (id: string) =>
+    Effect.gen(function* () {
+      const previous = yield* Ref.modify(entries, (rows) => [
+        lookup(rows, id),
+        Object.fromEntries(Object.entries(rows).filter(([key]) => key !== id))
+      ])
+      if (previous) yield* Effect.sync(previous.close)
+      yield* controller.remove(id)
+    })
+  const removeCurrent = (entry: Listener) =>
+    Effect.gen(function* () {
+      if ((yield* get(entry.instance.id))?.token === entry.token) yield* remove(entry.instance.id)
+    })
+  const close = () =>
+    Effect.gen(function* () {
+      for (const id of Object.keys(yield* Ref.get(entries))) yield* remove(id)
+    })
+  yield* Effect.addFinalizer(close)
+  const confirmTerminal = (entry: Listener, record: StatusRecord, before: SourceState, outcome: Outcome) =>
+    Effect.gen(function* () {
+      yield* identity.verify(entry.instance)
+      const records = yield* statusRecords(entry.instance, rex)
+      if (!records.some((r) => r.state === record.state && r.updated_at === record.updated_at)) return
+      const latest = yield* get(entry.instance.id)
+      if (latest?.token !== entry.token || latest.storing !== 0 || record.updated_at <= latest.floor) return
+      const now = yield* controller.status(entry.instance.id)
+      if (now.activity !== before.activity || now.generation !== before.generation) return
+      yield* update(entry, (r) => ({ ...r, active: false, floor: record.updated_at }))
+      yield* controller.event(entry.instance.id, { type: "stop", outcome })
+      yield* controller.confirm(entry.instance.id, entry.instance.kind, outcome)
+    })
+  const terminal = (entry: Listener, event: TerminalEvent) =>
+    Effect.gen(function* () {
+      const row = yield* get(entry.instance.id)
+      if (row?.token !== entry.token) return
+      if (event.type === "invalidate") {
+        yield* update(entry, (r) => ({ ...r, active: true }))
+        yield* controller.event(entry.instance.id, { type: "working" })
+        return
+      }
+      if (row.storing !== 0 || event.record.updated_at <= row.floor) return
+      const before = yield* controller.status(entry.instance.id)
+      const outcome = waitingOutcome(event.record.state, row.active, before.candidate?.outcome)
+      if (outcome === undefined) return
+      yield* confirmTerminal(entry, event.record, before, outcome)
+    })
+  const launch = (effect: Effect.Effect<void, unknown>) => {
+    Effect.runFork(Effect.forkIn(effect, scope))
   }
-  private readonly listeners = new Map<string, Listener>()
-  private readonly registering = new Set<string>()
-  async register(candidate: RegisteredInstance): Promise<void> {
-    const key = paneKey(candidate.address)
-    if (this.registering.has(key) || this.registering.has(candidate.id))
-      throw new Error("Registration already in progress")
-    this.registering.add(key)
-    this.registering.add(candidate.id)
-    try {
-      const existing = this.listeners.get(candidate.id)?.instance
-      if (olderEnrollment(candidate, existing)) throw new Error("Stale Pi session enrollment")
-      await this.rejectLiveIdCollision(candidate)
-      const instance = await this.io.owner(candidate)
-      await this.io.attest(instance)
-      this.remove(instance.id)
-      for (const [id, entry] of this.listeners) if (paneKey(entry.instance.address) === key) this.remove(id)
-      this.controller.register(instance)
-      const entry: Listener = { instance, close: () => {}, active: false, storingCandidates: 0, floor: "" }
-      this.listeners.set(instance.id, entry)
-      entry.close = await this.io.subscribe(
-        instance,
-        (event) => {
-          void this.terminal(entry, event).catch(() => this.removeCurrent(entry))
-        },
-        () => this.removeCurrent(entry)
-      )
-    } finally {
-      this.registering.delete(key)
-      this.registering.delete(candidate.id)
-    }
-  }
-  private async rejectLiveIdCollision(candidate: RegisteredInstance) {
-    const existing = this.listeners.get(candidate.id)
-    if (existing === undefined || paneKey(existing.instance.address) === paneKey(candidate.address)) return
-    try {
-      await this.io.verify(existing.instance)
-    } catch {
-      this.removeCurrent(existing)
-      return
-    }
-    throw new Error("Registration ID belongs to another live pane")
-  }
-  private removeCurrent(entry: Listener): void {
-    if (this.listeners.get(entry.instance.id) === entry) this.remove(entry.instance.id)
-  }
-  remove(id: string): void {
-    const entry = this.listeners.get(id)
-    this.listeners.delete(id)
-    entry?.close()
-    this.controller.remove(id)
-  }
-  close(): void {
-    for (const id of this.listeners.keys()) this.remove(id)
-  }
-  async event(id: string, event: SourceEvent, origin?: VerifiedProcessIdentity): Promise<void> {
-    const entry = this.listeners.get(id)
-    if (entry === undefined) throw new Error("Unknown registration")
-    validateHook(entry.instance, event, origin)
-    this.controller.event(id, event)
-    if (event.type === "start" || event.type === "working") {
-      entry.active = true
-      return
-    }
-    if (event.type !== "stop") return
-    entry.storingCandidates += 1
-    try {
-      await this.storeFloor(id, entry)
-    } finally {
-      entry.storingCandidates -= 1
-    }
-  }
-  private async storeFloor(id: string, entry: Listener) {
-    const before = this.controller.status(id)
-    const records = await this.io.statuses(entry.instance)
-    if (this.listeners.get(id) !== entry) return
-    const current = this.controller.status(id)
-    if (current.activity === before.activity && current.generation === before.generation)
-      entry.floor =
-        records
-          .map((row) => row.updated_at)
-          .sort()
-          .at(lastRecord) ?? entry.floor
-  }
-  private async terminal(entry: Listener, event: TerminalEvent): Promise<void> {
-    const { instance } = entry
-    if (this.listeners.get(instance.id) !== entry) return
-    if (event.type === "invalidate") {
-      entry.active = true
-      this.controller.event(instance.id, { type: "working" })
-      return
-    }
-    if (entry.storingCandidates !== 0 || event.record.updated_at <= entry.floor) return
-    const before = this.controller.status(instance.id)
-    const outcome = waitingOutcome(event.record.state, entry.active, before.candidate?.outcome)
-    if (outcome === undefined) return
-    await this.confirmTerminal(entry, event.record, before, outcome)
-  }
-  private async confirmTerminal(entry: Listener, record: StatusRecord, before: SourceState, outcome: Outcome) {
-    const { instance } = entry
-    await this.io.verify(instance)
-    const records = await this.io.statuses(instance)
-    if (!records.some((row) => row.state === record.state && row.updated_at === record.updated_at)) return
-    if (
-      !this.current(entry, before.activity, before.generation) ||
-      entry.storingCandidates !== 0 ||
-      record.updated_at <= entry.floor
+  const register = (candidate: RegisteredInstance) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const key = paneKey(candidate.address)
+        const acquired = yield* Ref.modify(locks, (all) =>
+          all.includes(key) || all.includes(candidate.id) ? [false, all] : [true, [...all, key, candidate.id]]
+        )
+        if (!acquired) return yield* fail("Registration already in progress")
+        yield* restore(
+          Effect.gen(function* () {
+            const existing = yield* get(candidate.id)
+            if (olderEnrollment(candidate, existing?.instance)) return yield* fail("Stale Pi session enrollment")
+            if (existing && paneKey(existing.instance.address) !== key) {
+              const live = yield* identity
+                .verify(existing.instance)
+                .pipe(Effect.match({ onFailure: () => false, onSuccess: () => true }))
+              if (live) return yield* fail("Registration ID belongs to another live pane")
+              yield* removeCurrent(existing)
+            }
+            const instance = yield* identity.owner(candidate)
+            yield* identity.attest(instance)
+            yield* remove(instance.id)
+            for (const [id, row] of Object.entries(yield* Ref.get(entries)))
+              if (paneKey(row.instance.address) === key) yield* remove(id)
+            yield* Effect.uninterruptibleMask((restoreSubscription) =>
+              Effect.gen(function* () {
+                yield* controller.register(instance)
+                const token = yield* Ref.updateAndGet(serial, (n) => n + 1)
+                const entry: Listener = { instance, token, close: () => {}, active: false, storing: 0, floor: "" }
+                yield* Ref.update(entries, (rows) => ({ ...rows, [instance.id]: entry }))
+                const unsubscribe = yield* restoreSubscription(
+                  subscribe(
+                    instance,
+                    (event) => launch(terminal(entry, event).pipe(Effect.catchCause(() => removeCurrent(entry)))),
+                    () => launch(removeCurrent(entry)),
+                    rex
+                  )
+                ).pipe(Effect.onExit((exit) => (exit._tag === "Failure" ? removeCurrent(entry) : Effect.void)))
+                if ((yield* get(instance.id))?.token === token)
+                  yield* update(entry, (r) => ({ ...r, close: unsubscribe }))
+                else yield* Effect.sync(unsubscribe)
+              })
+            )
+          })
+        ).pipe(
+          Effect.ensuring(Ref.update(locks, (all) => all.filter((value) => value !== key && value !== candidate.id)))
+        )
+      })
     )
-      return
-    entry.active = false
-    entry.floor = record.updated_at
-    this.controller.event(instance.id, { type: "stop", outcome })
-    await this.controller.confirm(instance.id, instance.kind, outcome)
-  }
-  private current(entry: Listener, activity: number, generation: number): boolean {
-    if (this.listeners.get(entry.instance.id) !== entry) return false
-    const current = this.controller.status(entry.instance.id)
-    return current.activity === activity && current.generation === generation
-  }
-  async capture(id: string): Promise<string> {
-    const { instance } = this.controller.status(id)
-    await this.io.verify(instance)
-    return this.io.capture(instance)
-  }
-}
+  const event = (id: string, input: SourceEvent, origin?: VerifiedProcessIdentity) =>
+    Effect.gen(function* () {
+      const entry = yield* get(id)
+      if (!entry) return yield* fail("Unknown registration")
+      yield* validateHook(entry.instance, input, origin)
+      yield* controller.event(id, input)
+      if (input.type === "start" || input.type === "working") {
+        yield* update(entry, (r) => ({ ...r, active: true }))
+        return
+      }
+      if (input.type !== "stop") return
+      yield* Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          yield* update(entry, (r) => ({ ...r, storing: r.storing + 1 }))
+          yield* restore(
+            Effect.gen(function* () {
+              const before = yield* controller.status(id)
+              const records = yield* statusRecords(entry.instance, rex)
+              if ((yield* get(id))?.token !== entry.token) return
+              const now = yield* controller.status(id)
+              if (now.activity === before.activity && now.generation === before.generation) {
+                const floor = records
+                  .map((r) => r.updated_at)
+                  .sort()
+                  .at(lastRecord)
+                if (floor !== undefined) yield* update(entry, (r) => ({ ...r, floor }))
+              }
+            })
+          ).pipe(Effect.ensuring(update(entry, (r) => ({ ...r, storing: r.storing - 1 }))))
+        })
+      )
+    })
+  const capture = (id: string) =>
+    Effect.gen(function* () {
+      const { instance } = yield* controller.status(id)
+      yield* identity.verify(instance)
+      return yield* rex.request(instance.address, { type: "capture" })
+    })
+  return { controller, register, remove, close, event, capture }
+})
+export type Service = Effect.Success<typeof makeService>
 export function waitingOutcome(state: string, active: boolean, candidate: Outcome | undefined): Outcome | undefined {
   if (state === "done" && candidate !== undefined) return candidate
   if (!active) return
@@ -190,27 +204,18 @@ function olderEnrollment(candidate: RegisteredInstance, existing: RegisteredInst
   )
 }
 
-export const makeService = Effect.gen(function* () {
-  const rex = yield* Rex
-  const identity = yield* Identity
-  const verify = (instance: RegisteredInstance) => Effect.runPromise(identity.verify(instance))
-  return new Service({
-    delivery: receiverPort(rex, verify),
-    verify,
-    attest: (instance) => Effect.runPromise(identity.attest(instance)),
-    owner: (instance) => Effect.runPromise(identity.owner(instance)),
-    statuses: (instance) => statusRecords(instance, rex),
-    subscribe: (instance, receive, failed) => subscribe(instance, receive, failed, rex),
-    capture: (instance) => Effect.runPromise(rex.request(instance.address, { type: "capture" }))
-  })
-})
+function lookup<A>(rows: Readonly<Record<string, A>>, key: string): A | undefined {
+  return Object.hasOwn(rows, key) ? rows[key] : undefined
+}
 
-function validateHook(instance: RegisteredInstance, event: SourceEvent, origin: VerifiedProcessIdentity | undefined) {
-  if (origin !== undefined && !sameOrigin(origin, instance.identity)) throw new Error("Stale runtime hook origin")
-  if (
-    event.attribution !== undefined &&
-    instance.logicalSessionId !== undefined &&
-    event.attribution.sessionId !== instance.logicalSessionId
-  )
-    throw new Error("Stale logical session hook")
+function validateHook(instance: RegisteredInstance, input: SourceEvent, origin: VerifiedProcessIdentity | undefined) {
+  return Effect.gen(function* () {
+    if (origin !== undefined && !sameOrigin(origin, instance.identity)) return yield* fail("Stale runtime hook origin")
+    if (
+      input.attribution !== undefined &&
+      instance.logicalSessionId !== undefined &&
+      input.attribution.sessionId !== instance.logicalSessionId
+    )
+      return yield* fail("Stale logical session hook")
+  })
 }

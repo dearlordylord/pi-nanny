@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "includes": [
+    "src/**"
+  ],
+  "contextIncludes": [
+    "src/**"
+  ],
+  "languages": [
+    "typescript"
+  ],
+  "sessionInspection": true
+}
