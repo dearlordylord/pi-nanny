@@ -6,13 +6,13 @@
 
 Goal supervision for coding agents.
 
-RoboNanny gives Pi, Codex CLI, and Claude Code a supervising agent in [Rex](https://www.superlogical.com/rex). When a worker stops and waits for input, RoboNanny prompts its supervisor to read the worker's terminal. You give the supervisor the goal and ask it to check the result and send the worker back to unfinished work.
+RoboNanny gives Pi, Codex CLI, and Claude Code a supervising agent in [Rex](https://www.superlogical.com/rex). When a worker stops and waits for input, RoboNanny prompts its supervisor to check the result against your goal and send the worker back to unfinished work. You make one request and can leave.
 
 Ask an agent that is already running:
 
 > Read docs/supervise.md in the RoboNanny checkout. Supervise the existing Codex conversation in the "recorded page" pane toward goal.md. Leave the method to the worker.
 
-It finds the worker, connects both agents and reviews each stop. You do not need to look up IDs, edit hooks or relay messages. See [the supervision guide](docs/supervise.md).
+It finds the worker, connects both agents and reviews each stop. It finishes when the goal is met, or reports what blocks it. You do not need to look up IDs, edit hooks or relay messages. See [the supervision guide](docs/supervise.md).
 
 RoboNanny requires Rex and a controller on the machine that runs both panes.
 
@@ -44,7 +44,7 @@ The controller is qualified on macOS ARM64, and on Linux ARM64 for native agents
 
 RoboNanny started as a way to bring back the `/goal` workflow from Codex's Astra sessions and use it with every supported worker. It uses a separate supervising agent in Rex to check the work and decide what remains.
 
-The goal lives with the supervisor. RoboNanny sends the stop prompt that starts each check and carries the supervisor's reply.
+The goal stays in a file that the supervisor reads. RoboNanny sends the stop prompt that starts each check, names that file and carries the supervisor's reply.
 
 ## Install
 
@@ -64,7 +64,9 @@ A notification can start a supervisor turn and consume its normal model usage. A
 
 The receiver must be idle with an empty, recognized prompt. A notification refused because the supervisor is busy or has a draft is delivered once it is ready, unless the worker resumed or the supervisor has already reviewed that stop. If the supervisor starts a turn just as the text arrives, RoboNanny sends the missing Enter later, provided that the prompt still holds exactly that text. Input that may have been partly written is never repeated. Terminal input is a best-effort handoff, so a successful write does not confirm that the receiving agent processed it.
 
-Registrations stay in memory. Repeating the setup command restores a pair after a controller restart. RoboNanny does not launch agents.
+If the worker's process exits or its container terminal is lost, the supervisor is told once. Temporary Rex or Docker trouble is not reported as a loss. A worker that waits for an approval, a login or an answer for a minute is reported too.
+
+Registrations stay in memory. Repeating the setup command restores a pair after a controller restart. RoboNanny does not launch or restart agents.
 
 ## Adding another agent
 

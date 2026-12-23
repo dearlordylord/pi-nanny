@@ -1,18 +1,20 @@
 import { Data, Effect } from "effect"
 export type Kind = "codex" | "claude"
+// The number of background agents replaces the hint, and a wide pane adds the effort level on the right.
+const manualFooter =
+  /^⏸ manual mode on · \? for shortcuts(?: · ← (?:for agents|\d+ agents?))?(?:\s{2,}\S+ \w+ · \/effort)?$/u
 function knownFooter(line: string, kind: Kind): boolean {
   return kind === "codex"
     ? line.includes(" · ") || line.startsWith("← for agents")
-    : /^[⏵?]/u.test(line) || /^⏸ manual mode on · \? for shortcuts(?: · ← for agents)?$/u.test(line)
+    : /^[⏵?]/u.test(line) || manualFooter.test(line)
 }
-const compactFooterLineCount = 2
-function compactCodexFooter(lines: readonly string[]): boolean {
-  return (
-    lines.length === compactFooterLineCount &&
-    (/^[A-Za-z0-9][^\n]* · (?:~\/|\/)[^\n]+ · [^\n]+ · Main \[default\]$/u.test(lines[0] ?? "") ||
-      /^[A-Za-z0-9][A-Za-z0-9 ._-]* default · (?:~\/|\/)[^\n·]+ · [^\n·]+$/u.test(lines[0] ?? "")) &&
-    /^← for agents · \? for shortcuts(?:\s+⚠ \d+ warnings? · f2 to view)?$/u.test(lines[1] ?? "")
-  )
+// Below a prompt without ruled lines, Codex shows the model, effort and directory, then the title if there is one.
+const codexSummary = /^[A-Za-z0-9][A-Za-z0-9 ._-]* [a-z]+ · (?:~|\/)[^\n]*$/u
+const codexBranch = /^[A-Za-z0-9][^\n]* · (?:~\/|\/)[^\n]+ · [^\n]+ · Main \[default\]$/u
+// The hint disappears while the prompt holds text.
+const codexHint = /^(?:← for agents · \? for shortcuts)?(?:\s*⚠ \d+ warnings? · f2 to view)?$/u
+function compactCodexFooter([summary = "", hint = "", ...rest]: readonly string[]): boolean {
+  return rest.length === 0 && (codexSummary.test(summary) || codexBranch.test(summary)) && codexHint.test(hint)
 }
 export function emptyComposer(screen: string, kind: Kind): boolean {
   const lines = screen.split(/\r?\n/).map((line) => line.trim())

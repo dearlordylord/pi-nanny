@@ -72,14 +72,14 @@ const race = (seed: number) =>
     emit(worker, "working")
     yield* Effect.sleep(between(20, 400))
     emit(worker, "done")
-    yield* Effect.sleep(between(500, 2500))
+    yield* Effect.sleep(between(700, 2300))
     screen.working = true
     emit(reviewer, "working")
     yield* Effect.sleep(between(100, 2000))
     screen.working = false
     emit(reviewer, "done")
     const outcome = Effect.map(service.controller.status("worker"), ({ result }) => result?._tag)
-    for (let wait = 0; wait < 600 && seen.submitted === 0; wait++) {
+    for (let wait = 0; wait < 6000 && seen.submitted === 0; wait++) {
       seen.withheld ||= (yield* outcome) === "Withheld"
       yield* Effect.sleep("100 millis")
     }

@@ -3,6 +3,7 @@ import { Effect, Layer } from "effect"
 import { virtualTest, eventually } from "./effect-test.js"
 import { IdentityError } from "../src/identity.js"
 import type { RegisteredInstance } from "../src/model.js"
+import { notification } from "../src/notification.js"
 import { Observation } from "../src/observation.js"
 import type { Activity, ObservationEvent } from "../src/observation.js"
 import { makeService } from "../src/service.js"
@@ -219,6 +220,7 @@ virtualTest(
       enroll: (participant) => Effect.succeed(participant),
       verify: () => Effect.void,
       evidence: () => Effect.succeed(""),
+      ending: () => Effect.succeed(undefined),
       access: Effect.succeed("substitute"),
       activity: () =>
         Effect.suspend(() => {
@@ -247,7 +249,8 @@ virtualTest(
     assert.equal(pastes(), 1)
   })
 )
-const notice = "[nanny worker] Source stopped (unknown); task success is not implied. Read: nanny capture worker"
+const notice = notification({ worker: "worker", outcome: "unknown", goal: undefined, continues: true })
+const wrapped = (notice.match(/.{1,60}/gu) ?? []).join("\n  ")
 // The reviewer starts a turn after the last look at its prompt and before the paste, so the text waits in the prompt.
 const overtaken = Effect.gen(function* () {
   let arrive = () => {}
@@ -261,7 +264,7 @@ const overtaken = Effect.gen(function* () {
     lab.requests.filter((row) => row.operation.type === "enter" && row.address.blockId === "block:reviewer").length
   arrive = () => {
     arrive = () => {}
-    lab.captures.set("block:reviewer", `❯ ${notice.slice(0, 60)}\n  ${notice.slice(60)}\n────`)
+    lab.captures.set("block:reviewer", `❯ ${wrapped}\n────`)
     lab.emit(reviewer, "working", "3")
   }
   yield* lab.report(worker, "working", "1")
@@ -296,7 +299,7 @@ virtualTest(
   })
 )
 for (const [change, screen] of [
-  ["edited", `❯ ${notice} and more\n────`],
+  ["edited", `❯ ${wrapped} and more\n────`],
   ["replaced", "❯ human draft\n────"],
   ["submitted or deleted", "❯\n────"]
 ] as const) {

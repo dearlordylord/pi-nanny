@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto"
 import { mkdir, readdir, readFile, rename, writeFile } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
@@ -6,8 +5,10 @@ import type { Scope } from "effect"
 import { Config, Context, Effect, Layer, Option, Schema } from "effect"
 import { ControllerHostLive, ensureController } from "./bootstrap.js"
 import { explain } from "./explain.js"
+import { Goal, revisionOf } from "./goal.js"
 import { client } from "./http.js"
 import type { Request } from "./http.js"
+import { reviewSteps } from "./notification.js"
 import { holdLock } from "./setup-lock.js"
 import { SetupError } from "./setup-error.js"
 import { RegisteredInstance } from "./model.js"
@@ -84,7 +85,6 @@ export const RecoveryIntent = Schema.Struct({
 })
 type RecoveryIntent = typeof RecoveryIntent.Type
 const decodeIntent = Schema.decodeUnknownEffect(Schema.fromJsonString(RecoveryIntent))
-const digest = (text: string) => createHash("sha256").update(text).digest("hex")
 export interface SuperviseInput {
   readonly worker: RegisteredInstance
   readonly reviewer: RegisteredInstance
@@ -102,11 +102,11 @@ export const supervise = Effect.fn("supervise")(function* (input: SuperviseInput
   const { reused } = yield* controller.ensure(join(input.state, "controller"))
   const reviewer = yield* enroll(input.reviewer)
   const worker = yield* enroll(input.worker)
-  yield* bind(worker, reviewer.id, input.rebind)
+  yield* bind(worker, reviewer.id, input.rebind, { path: recorded.goal, revision: recorded.revision })
   const intent = { ...recorded, worker: worker.id, reviewer: reviewer.id }
   yield* files.save(path, JSON.stringify(intent))
   const observed = yield* reconcile(worker.id)
-  const assignment = yield* assign(input, intent, observed.phase, goalText, path)
+  const { assignment, turn } = yield* assign(input, intent, observed.phase, goalText, path)
   if (assignment !== "uncertain")
     yield* files.save(
       path,
@@ -119,10 +119,22 @@ export const supervise = Effect.fn("supervise")(function* (input: SuperviseInput
     attached: true,
     ...describePhase(observed, assignment),
     assignment,
+    ...(turn === undefined ? {} : { turn }),
     firstReview: "not-observed",
+    next: nextStep(worker.id, intent.goal, observed.phase, assignment, turn),
     goal: { path: intent.goal, revision: intent.revision }
   }
 }, Effect.scoped)
+// The setup command can find a worker already stopped. No notification follows then, so it says what one would say.
+function nextStep(worker: string, goal: string, phase: string, assignment: Assignment, turn?: string): string {
+  if (assignment === "uncertain")
+    return `The assignment may have arrived. Do not send it again. Look at nanny capture ${worker} and report what you see.`
+  if (assignment === "handed-off" && turn !== "started")
+    return `The goal was typed, but no turn was seen. Do not send it again. Run nanny reconcile ${worker} until it reports a turn, or report what nanny capture ${worker} shows.`
+  if (assignment === "handed-off" || phase === "working") return "The worker's next stop will reach you as a message."
+  if (phase === "review-required") return reviewSteps({ worker, outcome: "unknown", goal, continues: true })
+  return `The worker is not ready for review. Look at nanny capture ${worker} and report what it waits for.`
+}
 type Observation = (typeof Observed.Type)["result"]
 // An assignment consumes the stop that preceded it, so its review token is no longer usable.
 function describePhase({ message, phase, review }: Observation, assignment: Assignment) {
@@ -139,7 +151,7 @@ function makeIntent(input: SuperviseInput, goalText: string): RecoveryIntent {
     pane: input.worker.address.blockId,
     reviewerSession: processOf(input.reviewer),
     goal: resolve(input.goal),
-    revision: digest(goalText),
+    revision: revisionOf(goalText),
     assigned: false,
     disposition: "rebind-required"
   }
@@ -151,7 +163,7 @@ function processOf(instance: RegisteredInstance): string {
 }
 const nameLength = 16
 export function intentPath(state: string, worker: RegisteredInstance): string {
-  return join(state, "intents", `${digest(worker.logicalSessionId ?? processOf(worker)).slice(0, nameLength)}.json`)
+  return join(state, "intents", `${revisionOf(worker.logicalSessionId ?? processOf(worker)).slice(0, nameLength)}.json`)
 }
 const missingFile = Schema.Struct({ code: Schema.Literal("ENOENT") })
 const unlessMissing = <A>(effect: Effect.Effect<A, SetupError>) =>
@@ -235,7 +247,11 @@ function intentConflict(previous: RecoveryIntent, wanted: RecoveryIntent): strin
 const result = <S extends Schema.Constraint>(schema: S) => Schema.fromJsonString(Schema.Struct({ result: schema }))
 const Enrolled = result(Schema.Struct({ id: Schema.String, reused: Schema.Boolean }))
 const Bound = result(
-  Schema.Struct({ binding: Schema.optional(Schema.Struct({ target: Schema.Struct({ id: Schema.String }) })) })
+  Schema.Struct({
+    binding: Schema.optional(
+      Schema.Struct({ target: Schema.Struct({ id: Schema.String }), goal: Schema.optional(Goal) })
+    )
+  })
 )
 const Observed = result(
   Schema.Struct({
@@ -244,7 +260,7 @@ const Observed = result(
     review: Schema.optional(Schema.String)
   })
 )
-const Delivered = result(Schema.Struct({ _tag: Schema.String }))
+const Delivered = result(Schema.Struct({ _tag: Schema.String, turn: Schema.optional(Schema.String) }))
 function enroll(instance: Participant) {
   return Effect.gen(function* () {
     const controller = yield* SetupController
@@ -257,25 +273,29 @@ function reconcile(id: string) {
     return (yield* Schema.decodeUnknownEffect(Observed)(yield* controller.request({ op: "reconcile", id }))).result
   })
 }
-function bind(worker: { readonly id: string }, reviewer: string, rebind: boolean) {
+const sameGoal = (left: Goal | undefined, right: Goal | undefined) =>
+  left?.path === right?.path && left?.revision === right?.revision
+function bind(worker: { readonly id: string }, reviewer: string, rebind: boolean, goal?: Goal) {
   return Effect.gen(function* () {
     const controller = yield* SetupController
     const { binding } = (yield* Schema.decodeUnknownEffect(Bound)(
       yield* controller.request({ op: "status", id: worker.id })
     )).result
-    if (binding?.target.id === reviewer && !rebind) return
-    if (binding !== undefined && !rebind)
-      return yield* new SetupError({
-        message: `Worker already reports to ${binding.target.id}. Repeat with --rebind to replace it`
-      })
-    yield* controller.request({ op: "attach", id: worker.id, target: reviewer })
+    if (binding !== undefined && !rebind) {
+      if (binding.target.id === reviewer && sameGoal(binding.goal, goal)) return
+      if (binding.target.id !== reviewer)
+        return yield* new SetupError({
+          message: `Worker already reports to ${binding.target.id}. Repeat with --rebind to replace it`
+        })
+    }
+    yield* controller.request({ op: "attach", id: worker.id, target: reviewer, goal })
   })
 }
 type Assignment = "not-requested" | "already-working" | "already-assigned" | "not-ready" | "handed-off" | "uncertain"
 function assign(input: SuperviseInput, intent: RecoveryIntent, phase: string, goal: string, path: string) {
   return Effect.gen(function* () {
     const skipped = skipAssignment(input.start, intent.assigned, phase)
-    if (skipped !== undefined) return skipped
+    if (skipped !== undefined) return { assignment: skipped }
     const files = yield* SetupFiles
     const controller = yield* SetupController
     // Persist uncertainty first: a crash after input must never look like an unsent assignment.
@@ -292,7 +312,10 @@ function assign(input: SuperviseInput, intent: RecoveryIntent, phase: string, go
         Effect.tapError((error) => (error.refused === true ? files.save(path, JSON.stringify(intent)) : Effect.void))
       )
     const delivered = (yield* Schema.decodeUnknownEffect(Delivered)(response)).result
-    return delivered._tag === "HandedOff" ? "handed-off" : "uncertain"
+    return {
+      assignment: delivered._tag === "HandedOff" ? ("handed-off" as const) : ("uncertain" as const),
+      turn: delivered.turn
+    }
   })
 }
 function skipAssignment(start: boolean, assigned: boolean, phase: string): Assignment | undefined {
@@ -335,5 +358,9 @@ export const observeThread = Effect.fn("observeThread")(function* (input: Observ
   const reviewer = yield* enroll(input.reviewer)
   yield* bind(worker, reviewer.id, false)
   const observed = yield* reconcile(worker.id)
-  return { ...summary, attached: true, reviewer: reviewer.id, ...describePhase(observed, "not-requested") }
+  const next =
+    observed.phase === "review-required"
+      ? reviewSteps({ worker: worker.id, outcome: "unknown", goal: undefined, continues: false })
+      : "The thread's next stop will reach you as a message."
+  return { ...summary, attached: true, reviewer: reviewer.id, ...describePhase(observed, "not-requested"), next }
 })

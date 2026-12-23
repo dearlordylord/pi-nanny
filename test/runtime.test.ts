@@ -2,7 +2,8 @@ import { Effect } from "effect"
 import assert from "node:assert/strict"
 import { effectTest } from "./effect-test.js"
 import { normalizeEvent, rootRecord } from "../src/runtime.js"
-import { sameOrigin, waitingOutcome } from "../src/service.js"
+import { sameOrigin } from "../src/service.js"
+import { waitingOutcome } from "../src/stops.js"
 import type { RegisteredInstance } from "../src/model.js"
 const native: RegisteredInstance = {
   id: "source",

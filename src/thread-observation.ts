@@ -117,6 +117,8 @@ export const makeThreadObservation = Effect.gen(function* () {
     enroll: (participant) => Effect.as(activity(participant), participant),
     verify: (participant) => Effect.asVoid(activity(participant)),
     activity,
+    // A thread outlives its server and its clients.
+    ending: () => Effect.succeed(undefined),
     evidence: (participant) =>
       once(participant, (connection, { thread }) =>
         Effect.map(page(connection, thread, "summary"), (turns) => JSON.stringify(turns).slice(0, maximumEvidence))

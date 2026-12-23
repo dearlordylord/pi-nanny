@@ -31,7 +31,7 @@ export const makeRexObservation = Effect.gen(function* () {
   const launch = (effect: Effect.Effect<void>) => {
     run(Effect.forkIn(effect, scope))
   }
-  const follow = (instance: RegisteredInstance, receive: (event: ObservationEvent) => void, lost: () => void) =>
+  const follow = (instance: RegisteredInstance, receive: (event: ObservationEvent) => void) =>
     Effect.gen(function* () {
       const initial: Stream = { close: () => {}, attempts: 0, serial: 0 }
       const open = yield* Ref.make<Stream | undefined>(initial)
@@ -48,10 +48,13 @@ export const makeRexObservation = Effect.gen(function* () {
           },
           () => launch(rewatch(serial))
         )
-        const kept = yield* Ref.modify(open, (current) =>
-          current?.serial === serial && current !== undefined ? [true, { ...current, close }] : [false, current]
+        // A retry replaces the stream that its failed attempt opened.
+        const obsolete = yield* Ref.modify(open, (current) =>
+          current?.serial === serial && current !== undefined
+            ? [current.close, { ...current, close }]
+            : [close, current]
         )
-        if (!kept) yield* Effect.sync(close)
+        yield* Effect.sync(obsolete)
       })
       const resume = Effect.gen(function* () {
         yield* identity.verify(instance)
@@ -69,14 +72,15 @@ export const makeRexObservation = Effect.gen(function* () {
           if (previous === undefined) return
           yield* Effect.sync(previous.close)
           yield* Effect.sleep(Math.min(previous.attempts * rewatchPause, longestRewatchPause))
-          const current = yield* resume.pipe(Effect.retry(recovery))
+          const latest = Effect.map(Ref.get(open), (stream) => stream?.serial === previous.serial + 1)
+          const current = yield* resume.pipe(Effect.retry({ schedule: recovery, while: () => latest }))
           if (current === undefined || (yield* Ref.get(open)) === undefined) return
           yield* Effect.sync(() =>
             receive(
               current.state === "working" ? { type: "working" } : { type: "waiting", activity: current, resumed: true }
             )
           )
-        }).pipe(Effect.catchCause(() => Effect.sync(lost)))
+        }).pipe(Effect.ignore)
       yield* start
       return () => {
         Effect.runSync(Ref.getAndSet(open, undefined))?.close()
@@ -93,8 +97,9 @@ export const makeRexObservation = Effect.gen(function* () {
       ),
     verify: (participant) => terminal(participant, identity.verify),
     activity: (participant) => terminal(participant, activity),
+    ending: (participant) => terminal(participant, identity.ending),
     evidence: (participant) => terminal(participant, (instance) => rex.request(instance.address, { type: "capture" })),
-    watch: (participant, receive, lost) => terminal(participant, (instance) => follow(instance, receive, lost)),
+    watch: (participant, receive) => terminal(participant, (instance) => follow(instance, receive)),
     access:
       rex.probe === undefined
         ? Effect.succeed("not-probed")

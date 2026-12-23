@@ -1,12 +1,12 @@
 import { Context, Data, Schedule } from "effect"
 import type { Effect } from "effect"
-import type { Outcome, Participant } from "./model.js"
+import type { Ending, Outcome, Participant } from "./model.js"
 export class ObservationError extends Data.TaggedError("ObservationError")<{
   readonly message: string
   readonly cause?: unknown
 }> {}
-// One failed probe does not show that an agent is gone. A subprocess can time out on a loaded machine.
-export const recovery = { times: 4, schedule: Schedule.exponential("500 millis") }
+// Failed checks never show that an agent is gone, however many there are. A loaded machine can fail them for minutes.
+export const recovery = Schedule.min([Schedule.exponential("500 millis"), Schedule.spaced("10 seconds")])
 export interface Activity {
   readonly state: string
   // Orders activity of one participant. A later observation never compares lower.
@@ -28,11 +28,12 @@ export interface ObservationApi {
   readonly verify: (participant: Participant) => Effect.Effect<void, ObservationError>
   readonly activity: (participant: Participant) => Effect.Effect<Activity | undefined, ObservationError>
   readonly evidence: (participant: Participant) => Effect.Effect<string, ObservationError>
-  // Follows the participant until the returned effect runs. Reports loss only when it cannot recover.
+  // Answers only from evidence that the participant can never be supervised again. A failure means unknown.
+  readonly ending: (participant: Participant) => Effect.Effect<Ending | undefined, ObservationError>
+  // Follows the participant until the returned effect runs, across any loss of its connection.
   readonly watch: (
     participant: Participant,
-    receive: (event: ObservationEvent) => void,
-    lost: () => void
+    receive: (event: ObservationEvent) => void
   ) => Effect.Effect<() => void, ObservationError>
   readonly access: Effect.Effect<string>
 }

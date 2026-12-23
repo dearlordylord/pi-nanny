@@ -12,6 +12,7 @@ import {
 } from "./model.js"
 import { verifyCaller } from "./caller.js"
 import { explain } from "./explain.js"
+import { describeGoal, Goal } from "./goal.js"
 import { enroll, register } from "./pairing.js"
 import type { Service } from "./service.js"
 const successStatus = 200
@@ -20,7 +21,7 @@ const serverFailureStatus = 500
 const maxBodyBytes = 16384
 const requestTimeout = 10000
 // Identity checks before terminal input run several bounded subprocesses.
-const operationTimeout = 60000
+const operationTimeout = 120000
 const version = "0.0.0"
 const Outcome = Schema.Literals(["completed", "failed", "interrupted", "unknown"])
 const SourceEvent = Schema.Union([
@@ -56,6 +57,7 @@ const Request = Schema.Union([
     op: Schema.Literal("attach"),
     id: InstanceId,
     target: InstanceId,
+    goal: Schema.optional(Goal),
     registration: Schema.optional(Schema.String)
   }),
   Schema.Struct({
@@ -118,22 +120,32 @@ function validateRegistration(service: Service, request: Request) {
   })
 }
 type CoreRequest = Exclude<Request, { readonly op: "review" | "continue" | "assign" | "enroll" | "reconcile" }>
+const goalOf = (service: Service, id: string) =>
+  Effect.flatMap(service.controller.status(id), ({ binding }) =>
+    binding?.goal === undefined ? Effect.succeed(undefined) : describeGoal(binding.goal)
+  )
 function describe(service: Service, id: string) {
   return Effect.gen(function* () {
     const state = yield* service.controller.status(id)
     // A failed enrollment leaves an earlier registration under the same ID in place.
-    const live = yield* Effect.exit(service.verify(state.instance))
+    const live = yield* Effect.exit(state.ended === undefined ? service.verify(state.instance) : Effect.void)
     return {
       ...state,
-      identity: live._tag === "Success" ? "verified" : `unverified: ${explain(Cause.squash(live.cause))}`,
+      goal: yield* goalOf(service, id),
+      identity:
+        state.ended !== undefined
+          ? state.ended
+          : live._tag === "Success"
+            ? "verified"
+            : `unverified: ${explain(Cause.squash(live.cause))}`,
       mode: service.route(state.instance) === undefined ? "observation-only" : "observation-and-delivery"
     }
   })
 }
-function attachVerified(service: Service, source: string, target: string) {
+function attachVerified(service: Service, source: string, target: string, goal: Goal | undefined) {
   return Effect.gen(function* () {
     for (const id of [source, target]) yield* service.verify((yield* service.controller.status(id)).instance)
-    yield* service.controller.attach(source, target)
+    yield* service.controller.attach(source, target, goal)
   })
 }
 function dispatchCore(service: Service, request: CoreRequest, instanceId: string) {
@@ -159,7 +171,7 @@ function dispatchCore(service: Service, request: CoreRequest, instanceId: string
         yield* service.event(request.id, request.event, request.origin)
         return { stored: true }
       case "attach":
-        yield* attachVerified(service, request.id, request.target)
+        yield* attachVerified(service, request.id, request.target, request.goal)
         return { stored: true }
       case "detach":
         yield* service.controller.detach(request.id)
@@ -175,7 +187,8 @@ function dispatch(service: Service, request: Request, instanceId: string) {
   return Effect.gen(function* () {
     if (request.op === "reconcile") return yield* service.reconcile(request.id)
     if (request.op === "enroll") return yield* enroll(service, request.instance)
-    if (request.op === "review") return { review: yield* service.controller.review(request.id) }
+    if (request.op === "review")
+      return { review: yield* service.controller.review(request.id), goal: yield* goalOf(service, request.id) }
     if ("reviewer" in request)
       return yield* service.continue(
         request.id,

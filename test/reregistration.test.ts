@@ -49,13 +49,16 @@ const setup = Effect.gen(function* () {
       yield* service.event(instance.id, { type: "stop", outcome: "completed" }, instance.identity)
       yield* report(instance, "done", end)
     })
-  const notices = () => rex.requests.filter((row) => row.operation.type === "paste").length
+  const pasted = (kind: string) =>
+    rex.requests.filter(({ operation }) => operation.type === "paste" && operation.data.includes(kind)).length
+  const notices = () => pasted("Turn ended")
+  const replaced = () => pasted("took this worker's place")
   yield* report(reviewer, "idle", "0")
   yield* register(service, worker)
   yield* register(service, reviewer)
   yield* service.controller.attach("worker", "reviewer")
   const bound = Effect.map(service.controller.status("worker"), (state) => state.binding?.target.id)
-  return { service, report, work, notices, bound, gone }
+  return { service, report, work, notices, replaced, bound, gone }
 })
 for (const role of ["worker", "reviewer"] as const) {
   virtualTest(
@@ -99,7 +102,7 @@ for (const role of ["worker", "reviewer"] as const) {
     virtualTest(
       `a ${change} under the ${role}'s ID inherits neither the pair nor a waiting stop`,
       Effect.gen(function* () {
-        const { bound, gone, notices, report, service, work } = yield* setup
+        const { bound, gone, notices, replaced, report, service, work } = yield* setup
         yield* report(reviewer, "working", "1")
         yield* work(worker, "2", "3")
         if (replacement.address !== original.address) {
@@ -114,6 +117,8 @@ for (const role of ["worker", "reviewer"] as const) {
         yield* work(pair.worker, "5", "6")
         yield* redelivery
         assert.equal(notices(), 0)
+        // The reviewer learns once that its supervision is over. A replaced reviewer is nobody's supervisor.
+        assert.equal(replaced(), role === "worker" ? 1 : 0)
         // The same agents do notify once somebody attaches them.
         yield* service.controller.attach("worker", "reviewer")
         yield* work(pair.worker, "7", "8")

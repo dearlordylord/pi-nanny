@@ -33,6 +33,7 @@ function substituteObservation() {
         receivers.set(participant.id, receive)
         return () => void receivers.delete(participant.id)
       }),
+    ending: () => Effect.succeed(undefined),
     access: Effect.succeed("substitute")
   })
   const turn = (id: string, time: string) =>

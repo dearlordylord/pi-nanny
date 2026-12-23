@@ -12,6 +12,7 @@ import type { StatusRecord } from "../src/runtime.js"
 export function rexFixture(
   hooks: {
     readonly verify?: IdentityApi["verify"]
+    readonly ending?: IdentityApi["ending"]
     readonly request?: (address: RexAddress, operation: RexOperation) => void
     // How long the terminal takes to acknowledge Enter after the agent has received it.
     readonly receipt?: Duration.Input
@@ -62,6 +63,7 @@ export function rexFixture(
   })
   const identityLayer = Layer.succeed(Identity, {
     verify: hooks.verify ?? (() => Effect.void),
+    ending: hooks.ending ?? (() => Effect.succeed(undefined)),
     attest: () => Effect.void,
     // Attestation finds the host process that owns a container terminal. Here it is always 1.
     owner: (instance) =>

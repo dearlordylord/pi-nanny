@@ -1,10 +1,12 @@
 import assert from "node:assert/strict"
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { check, controllerPid, entries, env, hostAgent, installNanny, nanny, notices, pane, review, rex, root, run, runLab, startReviewer, startRex, submit, turns, until } from "./lab.mjs"
+import { check, controllerPid, entries, env, hostAgent, installNanny, nanny, notices, pane, pauseRex, review, rex, root, run, runLab, startReviewer, startRex, submit, turns, until } from "./lab.mjs"
+import { loseDetached, loseWorker, prepareLosses, silent, twoLooks } from "./losses.mjs"
 // Offline acceptance of a native reviewer and a native worker on the machine that runs this script.
 const workerLog = join(root, "worker.log")
-const count = { agents: 2, second: 2 }
+const count = { agents: 2, second: 2, third: 3, fourth: 4 }
+const last = (rows) => rows[rows.length - 1]
 const scenario = () => {
   startRex()
   installNanny()
@@ -37,6 +39,7 @@ const scenario = () => {
     assert.notEqual(run(nanny, ["continue", id.worker, token], { input: "intruder" }).status, 0)
     const sent = review(reviewer, `echo 'The goal remains unmet.' | nanny continue ${id.worker} ${token}`)
     assert.equal(sent.code, 0, sent.text)
+    assert.equal(JSON.parse(sent.text).result.turn, "started")
     until("second notice", () => notices().length === count.second)
     assert.equal(workerTurns().length, count.second)
   })
@@ -63,8 +66,9 @@ const scenario = () => {
     until("second Claude stop", () => notices(codexReviewer.log).length === count.second)
     assert.equal(turns(entries(claudeWorker.log)).length, count.second)
   })
+  const overtaken = join(root, "overtaken.log")
   check("a notice overtaken by the reviewer's own turn is submitted once when that turn ends", () => {
-    const log = join(root, "overtaken.log")
+    const log = overtaken
     env.FAKE_LOG = log
     env.FAKE_OVERTAKE = "1"
     const second = pane("host", "overtaken-reviewer", [join(root, "host", "claude")])
@@ -80,10 +84,43 @@ const scenario = () => {
     submit(worker, "continue")
     until("next notice", () => notices(log).length === count.second)
   })
-  check("a closed worker pane loses its registration", () => {
+  check("a pause of Rex is not a loss and later stops are still reported", () => {
+    pauseRex(twoLooks)
+    assert.equal(notices(overtaken).length, count.second)
+    submit(worker, "continue")
+    until("notice after the pause", () => notices(overtaken).length === count.third)
+    assert.match(last(notices(overtaken)), /Turn ended/u)
+  })
+  check("closing an idle worker's pane is reported once as its exit", () => {
     rex("block", "close", "-s", worker.block, worker.block)
+    until("exit notice", () => notices(overtaken).length === count.fourth)
+    assert.match(last(notices(overtaken)), /The worker process exited/u)
     until("registration removed", () => !JSON.parse(run(nanny, ["doctor"]).stdout).registrations.includes(id.worker))
+  })
+  prepareLosses()
+  const victim = (label) => {
+    env.FAKE_LOG = join(root, `${label}.log`)
+    const opened = pane("host", label, [codex, "--no-daemon"])
+    until(`pane ${label}`, () => run(nanny, ["targets"]).stdout.includes(label))
+    return opened
+  }
+  const kill = ({ pid }) => process.kill(pid, "SIGKILL")
+  const lost = []
+  check("a worker killed during its turn is reported once as an exit", () => {
+    victim("killed-worker")
+    lost.push(loseWorker({ ending: "exited", label: "killed-worker", reviewer, strike: kill }))
+  })
+  check("closing a pane during its worker's turn is reported once as an exit", () => {
+    const { block } = victim("closed-worker")
+    const strike = () => rex("block", "close", "-s", block, block)
+    lost.push(loseWorker({ ending: "exited", label: "closed-worker", reviewer, strike }))
+  })
+  check("no worker is reported twice, and a detached worker is not reported at all", () => {
+    victim("detached-worker")
+    lost.push(loseDetached({ label: "detached-worker", reviewer, strike: kill }))
+    silent(lost)
+    assert.equal(notices(overtaken).length, count.fourth)
     return `${process.platform}-${process.arch}`
   })
 }
-runLab(scenario, () => {})
+runLab(scenario)

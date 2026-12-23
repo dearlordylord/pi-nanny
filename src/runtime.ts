@@ -3,6 +3,8 @@ import type { RegisteredInstance } from "./model.js"
 import type { ObservationEvent } from "./observation.js"
 import type { RexApi } from "./rex.js"
 
+// An agent waits at its prompt in each of these states, also after a turn that failed.
+export const stopped: readonly string[] = ["done", "idle", "error"]
 const Record = Schema.Struct({
   id: Schema.optional(Schema.String),
   state: Schema.String,

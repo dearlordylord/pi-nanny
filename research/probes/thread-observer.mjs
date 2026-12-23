@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { stopProcess } from "./cleanup.mjs"
 import { check, entries, env, installNanny, nanny, notices, review, root, run, runLab, sleep, startReviewer, startRex, until } from "./lab.mjs"
 // Offline qualification of passive observation against an isolated, real Codex App Server.
 const home = join(root, "codex-home")
@@ -127,6 +128,5 @@ const scenario = () => {
   })
 }
 runLab(scenario, () => {
-  stopServer()
-  processes.fixture?.kill()
+  for (const [name, child] of Object.entries(processes)) if (child !== undefined) stopProcess(name, child.pid)
 })

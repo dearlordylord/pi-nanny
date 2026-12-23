@@ -17,7 +17,8 @@ export const ObserversLive = Layer.effect(
       verify: (participant) => observer(participant).verify(participant),
       activity: (participant) => observer(participant).activity(participant),
       evidence: (participant) => observer(participant).evidence(participant),
-      watch: (participant, receive, lost) => observer(participant).watch(participant, receive, lost),
+      ending: (participant) => observer(participant).ending(participant),
+      watch: (participant, receive) => observer(participant).watch(participant, receive),
       access: terminals.access
     }
   })

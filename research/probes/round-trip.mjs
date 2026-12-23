@@ -1,13 +1,16 @@
 import assert from "node:assert/strict"
 import { copyFileSync, existsSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { build, check, controllerPid, env, installer, must, nanny, notices, pane, review, rex, root, run, runLab, server, sleep, startReviewer, startRex, submit, turns, until } from "./lab.mjs"
+import { build, check, controllerPid, env, installer, must, nanny, notices, pane, review, rex, root, run, runLab, say, server, sleep, startReviewer, startRex, submit, turns, until } from "./lab.mjs"
+import { startContainer } from "./cleanup.mjs"
+import { loseWorker, prepareLosses, silent } from "./losses.mjs"
 // Offline acceptance of the direct Docker worker path in a disposable container.
 const container = `nanny-lab-${process.pid}`
 const image = "node:24-bookworm"
 const chosen = "01234567-0123-4123-8123-012345678901"
 const other = "01234567-0123-4123-8123-0123456789ff"
 const npmClaude = "/usr/local/share/npm-global/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe"
+const lifetime = "1800"
 const quiet = 3000
 const count = { agents: 3, second: 2, third: 3, fourth: 4, fifth: 5 }
 const containerLog = (path) => {
@@ -22,12 +25,12 @@ const dockerSpeed = () => {
     run("docker", ["exec", container, "true"])
     return Math.round(performance.now() - start)
   })
-  process.stdout.write(`docker exec true: ${samples.join(", ")} ms\n`)
+  say(`docker exec true: ${samples.join(", ")} ms`)
   return Math.max(...samples)
 }
 const scenario = () => {
   startRex()
-  must("docker", ["run", "-d", "--rm", "--name", container, "--label", "nanny.lab=1", image, "sleep", "1800"])
+  const containerId = startContainer(root, "--rm", "--name", container, image, "sleep", lifetime)
   assert.ok(dockerSpeed() < usable, "INCONCLUSIVE: Docker is too slow to test Nanny")
   build("bun-linux-arm64", join(root, "codex"))
   copyFileSync(join(root, "codex"), join(root, "claude.exe"))
@@ -98,7 +101,9 @@ const scenario = () => {
     const value = token()
     const foreign = run(nanny, ["continue", id.worker, value], { input: "intruder" })
     assert.notEqual(foreign.status, 0)
-    assert.equal(proceed(value).code, 0)
+    const sent = proceed(value)
+    assert.equal(sent.code, 0, sent.text)
+    assert.equal(JSON.parse(sent.text).result.turn, "started")
     until("second turn", () => workerTurns().length === count.second)
     assert.notEqual(proceed(value).code, 0)
     until("second notice", () => notices().length === count.second)
@@ -150,7 +155,6 @@ const scenario = () => {
       "docker", "exec", "-it", "--user", "node", "--env", "FAKE_LOG=/tmp/npm.log",
       "--env", `NANNY_URL=${env.NANNY_URL.replace("127.0.0.1", "host.docker.internal")}`, container, npmClaude
     ])
-    const containerId = must("docker", ["inspect", "--format", "{{.Id}}", container]).trim()
     const address = { server, sessionId: npm.block, blockId: npm.block }
     writeFileSync(join(root, "npm.json"), JSON.stringify({ id: "npm-claude", kind: "claude", address, containerId }))
     must("docker", ["cp", join(root, "npm.json"), `${container}:/tmp/npm.json`])
@@ -203,12 +207,61 @@ const scenario = () => {
     assert.match(again.text, /detached/u)
     return `${total} worker turns, ${received.length} notices`
   })
-  check("container helper is removed only when unchanged", () => {
-    assert.equal(installer("remove-container", container).status, 0)
-    assert.notEqual(installer("remove-container", container).status, 0)
+  prepareLosses()
+  const lost = []
+  // Each victim resumes a conversation of its own, so that --conversation selects it.
+  const victim = (label, place, start) => {
+    const conversation = `01234567-0123-4123-8123-0123456789a${lost.length}`
+    pane("host", label, ["docker", "exec", "-it", "--user", "node", "--env", `FAKE_LOG=/tmp/${label}.log`, place, ...start(conversation)])
+    until(`pane ${label}`, () => run(nanny, ["targets"]).stdout.includes(label))
+    return { extra: `--conversation ${conversation}`, label, reviewer }
+  }
+  const direct = (conversation) => ["/opt/fake/codex", "--no-daemon", "resume", conversation]
+  const inside = (command) => run("docker", ["exec", containerId, "sh", "-c", command])
+  check("an agent killed inside its container is reported once while the pane's client stays", () => {
+    const behindShell = (conversation) => ["sh", "-c", `${direct(conversation).join(" ")}; sleep ${lifetime}`]
+    const client = { pid: undefined }
+    const strike = ({ ownerPid, pid }) => {
+      client.pid = ownerPid
+      assert.equal(inside(`kill -9 ${pid}`).status, 0)
+    }
+    lost.push(loseWorker({ ...victim("inner-worker", container, behindShell), ending: "exited", strike }))
+    assert.equal(process.kill(client.pid, 0), true)
+  })
+  check("a killed docker client is reported once as a lost terminal while the agent lives", () => {
+    const agent = { pid: undefined }
+    const strike = ({ ownerPid, pid }) => {
+      agent.pid = pid
+      assert.match(must("ps", ["-o", "args=", "-p", String(ownerPid)]), /FAKE_LOG=\/tmp\/orphan-worker\.log/u)
+      process.kill(ownerPid, "SIGKILL")
+    }
+    lost.push(loseWorker({ ...victim("orphan-worker", container, direct), ending: "disconnected", strike }))
+    assert.equal(inside(`kill -0 ${agent.pid}`).status, 0)
+  })
+  check("a stopped container is reported once as an exit", () => {
+    const second = startContainer(root, image, "sleep", lifetime)
+    must("docker", ["exec", second, "mkdir", "-p", "/opt/fake"])
+    must("docker", ["cp", join(root, "codex"), `${second}:/opt/fake/codex`])
+    assert.equal(installer("install-container", second).status, 0)
+    const strike = () => must("docker", ["stop", "-t", "0", second])
+    lost.push(loseWorker({ ...victim("stopped-worker", second, direct), ending: "exited", strike }))
+  })
+  // Docker forgets a container that was started with --rm when it stops. Another Docker context would answer the same,
+  // so the controller reports the lost terminal and does not claim an exit.
+  check("a stopped and removed container is reported once as a lost terminal", () => {
+    const strike = () => {
+      assert.equal(installer("remove-container", container).status, 0)
+      assert.notEqual(installer("remove-container", container).status, 0)
+      must("docker", ["stop", "-t", "0", containerId])
+    }
+    lost.push(loseWorker({ ...victim("removed-worker", container, direct), ending: "disconnected", strike }))
+    return "container helper is removed only when unchanged"
+  })
+  check("no worker is reported twice, whether lost or detached", () => {
+    const total = notices().length
+    silent(lost)
+    assert.equal(notices().length, total)
+    dockerSpeed()
   })
 }
-runLab(scenario, () => {
-  dockerSpeed()
-  run("docker", ["stop", "-t", "0", container])
-})
+runLab(scenario)

@@ -1,10 +1,10 @@
 # Verification, December 23, 2026
 
-Machine: macOS ARM64, Rex 1.0.1, Codex CLI 0.179.0, Docker, Bun 1.3.14. Every probe uses scripted agents and disposable resources. No model was called, except that `probe:thread` runs the real Codex App Server against a local model fixture.
+Machine: macOS ARM64, Rex 1.0.1, Codex CLI 0.179.0, Docker, Bun 1.3.14. The probes use scripted agents and disposable resources, and call no model. `probe:thread` and `real-codex.mjs` run the real Codex against a local model fixture. [Live trials](#live-trials-with-real-agents) are separate.
 
 | Command | Result | Establishes |
 | --- | --- | --- |
-| `pnpm check` | Passed, 160 tests | Types, lint, restrictions, complexity, cycles, duplication, behavior |
+| `pnpm check` | Passed, 258 tests | Types, lint, restrictions, complexity, cycles, duplication, behavior |
 | `pnpm build`, `pnpm package`, `pnpm package:verify` | Passed | Node build; macOS ARM64 and Linux ARM64 executables with verified digests |
 | `pnpm probe:lifecycle` | Passed | Pi 0.85.1 extension events |
 | `pnpm probe:docker` | 16 of 16 in 2 of 3 runs; the third met a Docker virtual machine too slow for its 15-second limit | One command from a host reviewer to a direct Codex pane in Docker, review, continuation, drafts, moved panes, controller restart, completion, npm Claude Code, repeated `SessionStart` before a stop, after it and after detach |
@@ -24,6 +24,30 @@ Two separate defects can delay or lose a stop. Both have regression tests that f
 
 On a saturated Docker virtual machine, `docker exec CONTAINER true` alone took up to 14.6 seconds. Identity checks then time out, and a stop waits as `deferred` until a check succeeds. Setup fails with the name of the command that timed out. `probe:docker` measures Docker's own speed before and after its checks, and stops as inconclusive when Docker is too slow at the start.
 
+## Lost and blocked workers
+
+[ending.test.ts](../../test/ending.test.ts) covers the evidence, with real processes and stand-ins for Docker's answers. [worker-loss.test.ts](../../test/worker-loss.test.ts) covers the one notice, and that no number of failed checks causes one. [silent-stalls.test.ts](../../test/silent-stalls.test.ts) covers approval waits and replaced workers.
+
+`research/probes/real-codex.mjs` runs Codex CLI 0.179.0 in a container, directly and from a shell: 19 of 19. It covers the first assignment, a draft, one continuation, detach and a process killed in the middle of a turn. A folder that needs trust is reported as a prompt for the user.
+
+## Live trials with real agents
+
+Signed-in Claude Code 2.1.357 (Sonnet 5.6) reviewers received only the guide, a goal file and one request. Workspace, Rex server, controller and conversations were private. [real-agents.mjs](../probes/real-agents.mjs) runs the cases in [live-cases.json](../evals/live-cases.json).
+
+| Case | Worker | Outcome |
+| --- | --- | --- |
+| Overnight: milestone with an open gap | Codex 0.179.0, host | One continuation, new turn seen, result checked, detached |
+| The same through the skill | Claude Code | Same |
+| Goal already met | Claude Code | Checked and detached. Nothing sent |
+| Both panes moved, reviewer busy at the stop | Claude Code | The stop waited and arrived once. One continuation, detached |
+| Controller killed, user asks for a check | Claude Code | Paired again, one continuation, detached |
+| Setup agent hands over | Claude Code | The other agent was attached and finished the work |
+| Worker killed in the middle of a turn | Claude Code | One notice within 10 seconds. Reported as a blocker, no success claimed |
+| Worker waits for permission | Claude Code | One notice after a minute. The exact prompt was reported and not answered |
+| Unsent draft in the worker | Codex 0.179.0, host | Refused twice, reported as a blocker, draft untouched |
+
+No reviewer wrote a helper script, read RoboNanny's source or received further instructions, apart from the one question in the controller case. An uncertain write is covered by simulation only.
+
 ## Repeated registration
 
 [reregistration.test.ts](../../test/reregistration.test.ts) covers both roles in Docker: the same process, pane and conversation keep the pair and a waiting stop, with one notice; a replacement process, pane or conversation, or an explicit detach, does not. Six tests fail when registration replaces the record instead of keeping it.
@@ -34,11 +58,12 @@ On a saturated Docker virtual machine, `docker exec CONTAINER true` alone took u
 
 ## Not established
 
-- Real Codex and Claude Code TUIs through the setup command. The scripted agents reproduce their status reports and prompts, not their full interfaces, hook trust prompts or model behavior.
-- Fresh agents following the guide or the skill. The [policy cases](../evals/reviewer-policy.json) need model-backed reviewers.
+- A direct Codex worker in Docker with a real model. Its container would need a sign-in of its own.
+- Codex as the real reviewer.
 - The managed Codex daemon's update and restart cycle, and user-input waits against a real App Server.
 - Continuation of a Pi worker.
 - A Docker worker on a Linux controller host, and any x86-64 machine.
 - The cause of the reported missing registration with Claude Code 2.1.322, and the event that triggers a repeated registration.
-- A notice when the worker process exits in the middle of a turn.
+- A notice when the controller itself stops.
+- Approval waits of a thread that is only observed.
 - A conversation change before the first `SessionStart` of a worker that was enrolled without a conversation ID.

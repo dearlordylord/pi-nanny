@@ -18,6 +18,12 @@ Observation and delivery are separate services because evidence for one is not e
 
 A notification refused before any write is kept until the supervisor is free. Dropping it would lose the first stop whenever the worker finishes during the supervisor's setup turn. This is one pending fact per worker in memory, not a queue.
 
+Losing a worker needs positive evidence: the operating system or the container helper finds the process gone or its number reused, Docker says that the container is not running, or the pane's Docker client is gone. "No such container" counts only when that client is gone too, because another Docker context gives the same answer. A false report would end the supervision of a worker that is still running. A missed one only delays the news.
+
+Failed checks never end supervision, however many there are. A timeout looks the same for a live and a dead worker, and a loaded machine can fail every check for minutes. Giving up would lose the stop that follows.
+
+The notification itself carries the instructions. It is the only text certain to be in the reviewer's context, which may have been compacted or never have held the guide. It names the goal file instead of quoting it, because an agent's TUI collapses long input and RoboNanny could then not check what the prompt holds.
+
 Rex accepts a block ID in place of a session. Addressing by block keeps a pair working when a pane moves between sessions.
 
 Identity compares what the kernel reports about a process: its executable file, start time and terminal. The command line is not evidence, since a path in it can contain spaces and a process can rewrite it. A hook and the controller run with different locales and time zones, so both read process data in one fixed environment.

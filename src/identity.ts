@@ -1,10 +1,10 @@
-import { processSnapshot } from "./container-helper.js"
+import { processExists, processGone, processSnapshot } from "./container-helper.js"
 import { randomBytes } from "node:crypto"
 import { Config, Context, Data, Effect, Layer, Schema } from "effect"
-import type { RegisteredInstance, VerifiedProcessIdentity } from "./model.js"
+import type { Ending, RegisteredInstance, VerifiedProcessIdentity } from "./model.js"
 import { Rex } from "./rex.js"
 import type { RexApi } from "./rex.js"
-import { command, decodeOutput, processCommand } from "./transport.js"
+import { command, CommandError, decodeOutput, processCommand } from "./transport.js"
 export class IdentityFailure extends Data.TaggedError("IdentityFailure")<{ readonly message: string }> {}
 
 const nonceBytes = 32
@@ -17,6 +17,7 @@ const Runtime = Schema.Struct({
   tty: Schema.String,
   args: Schema.String
 })
+const Exited = Schema.Struct({ protocol: Schema.Literal(1), alive: Schema.Literal(false) })
 const Status = Schema.Struct({
   records: Schema.Array(Schema.Struct({ id: Schema.optional(Schema.String), msg: Schema.optional(Schema.String) }))
 })
@@ -32,6 +33,10 @@ export const helperPath = Config.String("NANNY_CONTAINER_EXECUTABLE").pipe(
       : Effect.fail(new IdentityFailure({ message: "Container executable must be absolute" }))
   )
 )
+const containerProcess = Effect.fn("containerProcess")(function* (containerId: string, pid: number) {
+  const inspect = ["exec", containerId, yield* helperPath, "container-helper", "inspect", String(pid)]
+  return yield* decodeOutput("the container helper", Schema.Union([Runtime, Exited]))(yield* command("docker", inspect))
+})
 const dockerRuntime = Effect.fn("dockerRuntime")(function* (identity: VerifiedProcessIdentity) {
   if (identity._tag !== "Docker")
     return yield* Effect.fail(new IdentityFailure({ message: "Expected Docker identity" }))
@@ -39,19 +44,9 @@ const dockerRuntime = Effect.fn("dockerRuntime")(function* (identity: VerifiedPr
   const containers = yield* decodeOutput("docker inspect", Container)(raw)
   if (containers.length !== 1 || containers[0]?.Id !== identity.containerId)
     return yield* Effect.fail(new IdentityFailure({ message: "Container changed" }))
-  return yield* decodeOutput(
-    "the container helper",
-    Runtime
-  )(
-    yield* command("docker", [
-      "exec",
-      identity.containerId,
-      yield* helperPath,
-      "container-helper",
-      "inspect",
-      String(identity.pid)
-    ])
-  )
+  const current = yield* containerProcess(identity.containerId, identity.pid)
+  if (!current.alive) return yield* new IdentityFailure({ message: "Process exited" })
+  return current
 })
 export const processField = (pid: number, name: string) =>
   Effect.map(processCommand("ps", ["-p", String(pid), "-o", `${name}=`]), (output) => output.trim())
@@ -83,6 +78,41 @@ export const verifyIdentity = Effect.fn("verifyIdentity")(function* (instance: R
     if (current.identity._tag !== "Docker" || current.identity.ownerPid !== identity.ownerPid)
       return yield* Effect.fail(new IdentityFailure({ message: "Outer Docker pane owner changed" }))
   }
+})
+const otherStart = (actual: string | undefined, expected: string | undefined) =>
+  expected !== undefined && actual !== expected
+const nativeExited = Effect.fn("nativeExited")(function* (pid: number, start: string | undefined) {
+  if (!(yield* processExists(pid))) return true
+  if (process.platform === "linux")
+    return (yield* processGone(pid)) || otherStart((yield* processSnapshot(String(pid))).start, start)
+  const state = yield* processField(pid, "stat")
+  // Another start time means that the kernel gave the number to a new process.
+  return state.startsWith("Z") || otherStart(yield* processField(pid, "lstart"), start)
+})
+// Docker names the container in these answers, so an unreachable or slow daemon cannot be mistaken for them.
+function containerAnswer(error: unknown, containerId: string): "stopped" | "missing" | undefined {
+  const text = error instanceof CommandError ? String(error.cause) : ""
+  if (new RegExp(`container ${containerId} is (?:not running|restarting)`, "iu").test(text)) return "stopped"
+  return new RegExp(`no such container: ${containerId}`, "iu").test(text) ? "missing" : undefined
+}
+export const ending = Effect.fn("ending")(function* ({ identity }: RegisteredInstance) {
+  if (identity._tag === "Native")
+    return (yield* nativeExited(identity.pid, identity.start)) ? ("exited" satisfies Ending) : undefined
+  const { containerId, ownerPid, ownerStart, pid, start } = identity
+  // Whether the client is gone matters only for a process that may still run, so a failed check decides nothing.
+  const clientGone = ownerPid === undefined ? Effect.succeed(false) : nativeExited(ownerPid, ownerStart)
+  const disconnected: Ending | undefined = (yield* Effect.orElseSucceed(clientGone, () => false))
+    ? "disconnected"
+    : undefined
+  return yield* containerProcess(containerId, pid).pipe(
+    Effect.map((current): Ending | undefined => (current.alive && current.start === start ? disconnected : "exited")),
+    Effect.catch((error) => {
+      const answer = containerAnswer(error, containerId)
+      if (answer === "stopped") return Effect.succeed<Ending | undefined>("exited")
+      // Another Docker context does not know the container either, so its processes may still run.
+      return answer === "missing" && disconnected !== undefined ? Effect.succeed(disconnected) : Effect.fail(error)
+    })
+  )
 })
 export const verifyNativePane = Effect.fn("verifyNativePane")(function* (instance: RegisteredInstance, rex: RexApi) {
   if (["", "?", "??"].includes(instance.identity.tty))
@@ -148,6 +178,16 @@ export const withPaneOwner = Effect.fn("withPaneOwner")(function* (instance: Reg
     return yield* Effect.fail(new IdentityFailure({ message: "Docker pane has no qualified outer owner" }))
   return { ...instance, identity: { ...instance.identity, ownerPid: owner.pid } }
 })
+const withOwnerStart = Effect.fn("withOwnerStart")(function* (instance: RegisteredInstance) {
+  const { identity } = instance
+  if (identity._tag !== "Docker" || identity.ownerPid === undefined) return instance
+  const { ownerPid } = identity
+  const ownerStart =
+    process.platform === "linux"
+      ? (yield* processSnapshot(String(ownerPid))).start
+      : yield* processField(ownerPid, "lstart")
+  return { ...instance, identity: { ...identity, ownerStart } }
+})
 function qualifiedClaude(executable: string): boolean {
   return (
     /(?:^|\/)claude$|\/claude\/versions\//u.test(executable) ||
@@ -163,6 +203,8 @@ function qualifiedPi(executable: string, args: string): boolean {
 export class IdentityError extends Data.TaggedError("IdentityError")<{ readonly cause: unknown }> {}
 export interface IdentityApi {
   readonly verify: (instance: RegisteredInstance) => Effect.Effect<void, IdentityError>
+  // Fails when the evidence is inconclusive.
+  readonly ending: (instance: RegisteredInstance) => Effect.Effect<Ending | undefined, IdentityError>
   readonly attest: (instance: RegisteredInstance) => Effect.Effect<void, IdentityError>
   readonly owner: (instance: RegisteredInstance) => Effect.Effect<RegisteredInstance, IdentityError>
 }
@@ -174,8 +216,13 @@ export const IdentityLive = Layer.effect(
     return {
       verify: (instance) =>
         verifyIdentity(instance, rex).pipe(Effect.mapError((cause) => new IdentityError({ cause }))),
+      ending: (instance) => ending(instance).pipe(Effect.mapError((cause) => new IdentityError({ cause }))),
       attest: (instance) => attest(instance, rex).pipe(Effect.mapError((cause) => new IdentityError({ cause }))),
-      owner: (instance) => withPaneOwner(instance, rex).pipe(Effect.mapError((cause) => new IdentityError({ cause })))
+      owner: (instance) =>
+        withPaneOwner(instance, rex).pipe(
+          Effect.flatMap(withOwnerStart),
+          Effect.mapError((cause) => new IdentityError({ cause }))
+        )
     } satisfies IdentityApi
   })
 )

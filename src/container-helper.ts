@@ -46,11 +46,28 @@ function asOwner<A>(prefix: string, read: () => A): A {
     process.setegid?.(0)
   }
 }
+// The kernel denies a signal to another user's process, but reports ESRCH only when no such process exists.
+export const processExists = (pid: number) =>
+  Effect.sync(() => {
+    try {
+      return process.kill(pid, 0)
+    } catch (error) {
+      return !(error instanceof Error && "code" in error && error.code === "ESRCH")
+    }
+  })
+// A zombie has exited and waits only for its parent to collect it.
+export const processGone = Effect.fn("processGone")(function* (pid: number) {
+  if (!(yield* processExists(pid))) return true
+  const stat = yield* Effect.try({
+    try: () => readFileSync(`/proc/${pid}/stat`, "utf8"),
+    catch: (cause) => new HelperError({ message: "Process inspection failed", cause })
+  })
+  return /^ [ZX]/u.test(stat.slice(stat.lastIndexOf(")") + 1))
+})
 export function printProcess(pid: number) {
   return Effect.gen(function* () {
-    const snapshot = yield* processSnapshot(String(pid))
-    if (!snapshot.alive) return yield* new HelperError({ message: "Process exited" })
-    process.stdout.write(JSON.stringify(snapshot))
+    const gone = yield* processGone(pid)
+    process.stdout.write(JSON.stringify(gone ? { protocol: 1, alive: false } : yield* processSnapshot(String(pid))))
   })
 }
 // Without a nonce the marker is cleared.

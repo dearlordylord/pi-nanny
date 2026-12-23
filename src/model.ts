@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import type { Goal } from "./goal.js"
 
 export const InstanceId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9:_.-]{0,127}$/u))
 const Pid = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))
@@ -14,7 +15,9 @@ const NativeIdentity = Schema.Struct({
 const DockerIdentity = Schema.Struct({
   _tag: Schema.Literal("Docker"),
   containerId: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u)),
+  // The Docker client in the pane. Its start time tells it from a later process with the same number.
   ownerPid: Schema.optional(Pid),
+  ownerStart: Schema.optional(Schema.String),
   pid: Pid,
   start: Schema.String,
   executable: Schema.String,
@@ -50,29 +53,38 @@ export type Participant = RegisteredInstance | ObservedThread
 export function isTerminal(participant: Participant): participant is RegisteredInstance {
   return "address" in participant
 }
+// The prompt of Pi is not qualified, and an observed thread has none.
+export const acceptsInput = (participant: Participant) => isTerminal(participant) && participant.kind !== "pi"
 export const Attribution = Schema.Struct({
   sessionId: Schema.String,
   transcriptPath: Schema.String,
   runId: Schema.optional(Schema.String)
 })
 export type Attribution = typeof Attribution.Type
-export type Outcome = "completed" | "failed" | "interrupted" | "unknown"
+// A blocked turn has not ended: it waits for an approval, a login or an answer.
+export type Outcome = "completed" | "failed" | "interrupted" | "unknown" | "blocked"
+// How supervision of a worker ends for good. A disconnected worker lost its terminal, but its process still runs.
+// A replaced worker lost its registration to another process or conversation, whatever became of itself.
+export type Ending = "exited" | "disconnected" | "replaced"
+export const isEnding = (outcome: Outcome | Ending | undefined): outcome is Ending =>
+  outcome === "exited" || outcome === "disconnected" || outcome === "replaced"
 export type DeliveryResult =
   | { readonly _tag: "Detached" | "Attached" }
-  | { readonly _tag: "HandedOff"; readonly outcome: Outcome }
+  | { readonly _tag: "HandedOff"; readonly outcome: Outcome | Ending }
   | { readonly _tag: "Failed" | "Withheld" | "Unknown"; readonly message: string }
 export interface Candidate {
-  readonly outcome: Outcome
+  readonly outcome: Outcome | Ending
 }
 export interface Binding {
   readonly target: Participant
   readonly generation: number
+  readonly goal?: Goal | undefined
 }
 export interface SourceState {
+  // Set once, from positive evidence. A failed check never sets it.
+  readonly ended?: Ending | undefined
   readonly continuation?: DeliveryResult | undefined
   readonly deferred?: Candidate | undefined
-  // Text that reached the reviewer's prompt without Enter, and the stop it announced.
-  readonly withheld?: { readonly text: string; readonly activity: number } | undefined
   // The reviewer has already read the review of the current stop.
   readonly reviewed?: boolean | undefined
   readonly attribution: Attribution | undefined

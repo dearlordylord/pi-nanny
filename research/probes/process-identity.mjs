@@ -1,13 +1,15 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { cpSync, mkdirSync, mkdtempSync, realpathSync } from "node:fs"
+import { cpSync, mkdirSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
+import { checkInterrupt, createRoot, runProbe, say, startContainer } from "./cleanup.mjs"
 // Hook and controller must identify the same real process on macOS and Linux, whatever its path looks like.
-const container = `nanny-process-${process.pid}`
-const root = realpathSync(mkdtempSync(join(tmpdir(), "nanny-process-")))
-const run = (program, args, env = {}) =>
-  spawnSync(program, args, { encoding: "utf8", timeout: 60000, env: { ...process.env, ...env } })
+const root = createRoot(tmpdir(), "nanny-process-")
+const run = (program, args, env = {}) => {
+  checkInterrupt()
+  return spawnSync(program, args, { encoding: "utf8", timeout: 60000, env: { ...process.env, ...env } })
+}
 const must = (program, args) => {
   const result = run(program, args)
   assert.equal(result.status, 0, result.stderr)
@@ -24,9 +26,9 @@ const verify = (label, executable, result) => {
   assert.equal(error, "", label)
   assert.equal(JSON.parse(hook).executable, executable, label)
   assert.deepEqual(JSON.parse(controller), JSON.parse(hook), label)
-  process.stdout.write(`ok ${label}\n`)
+  say(`ok ${label}`)
 }
-try {
+runProbe(root, () => {
   const binary = (target) => {
     const path = join(root, target)
     must("bun", ["build", "research/probes/process-agent.ts", "--compile", `--target=${target}`, `--outfile=${path}`])
@@ -34,7 +36,7 @@ try {
   }
   const mac = binary("bun-darwin-arm64")
   const linux = binary("bun-linux-arm64")
-  must("docker", ["run", "-d", "--rm", "--name", container, "--label", "nanny.lab=1", "node:24-bookworm", "sleep", "300"])
+  const container = startContainer(root, "--rm", "node:24-bookworm", "sleep", "300")
   must("docker", ["cp", linux, `${container}:/usr/local/bin/helper`])
   for (const place of places) {
     const local = join(root, place, packages.darwin)
@@ -47,7 +49,4 @@ try {
     const args = ["exec", "--env", "COLUMNS=80", container, remote, "agent", "/usr/local/bin/helper"]
     verify(`Linux ${place}`, remote, run("docker", args))
   }
-} finally {
-  run("docker", ["stop", "-t", "0", container])
-  process.stdout.write(`kept ${root}\n`)
-}
+})

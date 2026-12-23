@@ -47,7 +47,7 @@ nanny serve 7391
 
 It listens on `127.0.0.1`. Clients use `NANNY_URL`, which defaults to `http://127.0.0.1:7391`. `nanny doctor` shows the endpoint, version, instance, registrations and Rex access without changing anything. If the endpoint answers with an incompatible controller, `nanny supervise` reports it and does not start a second one.
 
-Registrations and attachments are held in memory. After a restart, repeat `nanny supervise`, or register and attach hook-based agents again.
+Registrations and attachments are held in memory, so a stopped controller reports nothing. After a restart, repeat `nanny supervise` [without `--start`](supervise.md#recover), or register and attach hook-based agents again.
 
 To see where time goes, set `NANNY_TRACE` to a file path before starting `nanny`. Each finished operation adds one JSON line with its name, start, duration and success, without any message text.
 
@@ -174,9 +174,31 @@ nanny status worker
 
 Attachment takes effect on the worker's next stop. The receiver needs an idle, empty prompt. It does not need access to the worker's Rex socket to run `nanny capture worker`.
 
-Tell the supervising agent the goal and point it to [reviewing a stop](supervise.md#review-a-stop).
+`nanny attach` records no goal file. Tell the supervising agent the goal and point it to [reviewing a stop](supervise.md#review-a-stop). It is also told once when the worker [is lost](supervise.md#when-the-worker-is-lost).
 
 Detach with `nanny detach worker`. Pi also supports `/nanny attach reviewer`, `/nanny status`, and `/nanny detach` inside its TUI.
+
+## Observe a daemon-backed Codex thread
+
+Codex clients that share a daemon have no verifiable terminal of their own, so `nanny supervise` refuses them. An agent can still observe one of their threads without joining it:
+
+1. The worker offers its thread by running this in its own shell. Codex sets `CODEX_THREAD_ID` there.
+
+   ```sh
+   nanny observe --endpoint /path/to/codex.sock --offer
+   ```
+
+2. The reviewer attaches to the thread ID contained in the reported `worker` value, after `codex-thread-`:
+
+   ```sh
+   nanny observe --endpoint /path/to/codex.sock --thread THREAD_ID
+   ```
+
+The reviewer receives each new finished turn once, with its real outcome, across App Server restarts. Turns that finish while the server is unreachable or the reviewer is busy are reported together, by the latest one. Earlier turns are not reported. Approval requests stay with the thread's own client and appear as `phase: blocked`. A thread is never reported as lost.
+
+Observation records no goal file, so keep the goal in the reviewer's context. It cannot send work: `nanny continue` is refused, and remaining work is a blocker. For continuations, ask the user to reopen the conversation with `codex --no-daemon resume THREAD_ID` and supervise that pane.
+
+The endpoint must be a socket owned by the controller's user on the controller's machine. A socket inside a container is not reachable. Behavior is qualified against isolated Codex 0.179.0 App Servers, not against the managed daemon's own update and restart cycle.
 
 ## Manual integration
 

@@ -3,6 +3,7 @@ import { appendFileSync } from "node:fs"
 import { basename } from "node:path"
 // Scripted stand-in for an agent TUI. It reports status, draws a composer and logs submitted turns.
 // With FAKE_OVERTAKE, a turn of its own starts just as the first notice is pasted.
+// A turn that mentions HOLD lasts until the agent is killed.
 // A turn that starts with "!" runs as a shell child, like an agent's own shell tool.
 const claude = basename(process.execPath).startsWith("claude")
 const app = claude ? "claude-code" : "codex"
@@ -34,7 +35,7 @@ const submit = () => {
   draw()
   record("turn", text)
   if (!text.startsWith("!")) {
-    setTimeout(finish, turnLength)
+    if (!text.includes("HOLD")) setTimeout(finish, turnLength)
     return
   }
   const child = spawn("sh", ["-c", text.slice(1)], { stdio: ["ignore", "pipe", "pipe"] })

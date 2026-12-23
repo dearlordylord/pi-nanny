@@ -5,7 +5,9 @@ import { join } from "node:path"
 import { Effect, Layer, Result } from "effect"
 import { effectTest } from "./effect-test.js"
 import type { Request } from "../src/http.js"
+import type { Goal } from "../src/goal.js"
 import type { RegisteredInstance } from "../src/model.js"
+import { notification } from "../src/notification.js"
 import {
   detachWorker,
   intentPath,
@@ -36,6 +38,8 @@ function fixture(phase = "review-required") {
   const control: {
     phase: string
     bound: string | undefined
+    goal?: Goal | undefined
+    turn?: string
     assign: string
     refuse: boolean
     described?: RegisteredInstance
@@ -45,12 +49,15 @@ function fixture(phase = "review-required") {
     if (request.op === "status" && control.described !== undefined)
       return { instance: control.described, binding: { target: { id: control.bound ?? "reviewer" } } }
     if (request.op === "status")
-      return control.bound === undefined ? {} : { binding: { target: { id: control.bound } } }
+      return control.bound === undefined ? {} : { binding: { target: { id: control.bound }, goal: control.goal } }
     if (request.op === "reconcile")
       return control.phase === "review-required" ? { phase: control.phase, review: "token" } : { phase: control.phase }
-    if (request.op === "attach") control.bound = request.target
+    if (request.op === "attach") {
+      control.bound = request.target
+      control.goal = request.goal
+    }
     if (request.op === "detach") control.bound = undefined
-    return request.op === "assign" ? { _tag: control.assign } : { stored: true }
+    return request.op === "assign" ? { _tag: control.assign, turn: control.turn } : { stored: true }
   }
   const layer = Layer.merge(
     Layer.succeed(SetupFiles, {
@@ -92,8 +99,43 @@ effectTest(
     assert.equal(result.firstReview, "not-observed")
     assert.equal(state.control.bound, "reviewer")
     assert.equal(state.sent(), 0)
+    const attached = () => state.requests.filter((request) => request.op === "attach")
     yield* state.run()
-    assert.equal(state.requests.filter((request) => request.op === "attach").length, 1)
+    assert.deepEqual(
+      attached().map((request) => ("goal" in request ? request.goal : undefined)),
+      [result.goal]
+    )
+    // A pairing that carries no goal is attached again, so that its notices can name the goal.
+    state.control.goal = undefined
+    yield* state.run()
+    assert.equal(attached().length, 2)
+    assert.deepEqual(state.control.goal, result.goal)
+  })
+)
+effectTest(
+  "setup tells the reviewer what to do next in every phase",
+  Effect.gen(function* () {
+    const stopped = yield* fixture().run()
+    const notice = notification({ worker: "worker", outcome: "unknown", goal: "/goal", continues: true })
+    assert.equal(`[nanny worker] Turn ended (unknown). ${stopped.next}`, notice)
+    assert.match((yield* fixture("working").run()).next, /next stop will reach you/u)
+    for (const turn of ["started", "not-observed"]) {
+      const state = fixture()
+      state.control.turn = turn
+      const { assignment, next } = yield* state.run({ start: true })
+      assert.equal(assignment, "handed-off")
+      // Without a turn there is no next stop to wait for.
+      assert.equal(/next stop will reach you/u.test(next), turn === "started")
+      if (turn !== "started") assert.match(next, /no turn was seen\. Do not send it again\./u)
+    }
+    const lost = fixture()
+    lost.control.assign = "Unknown"
+    const uncertain = (yield* lost.run({ start: true })).next
+    assert.match(uncertain, /may have arrived\. Do not send it again\..*nanny capture worker/u)
+    for (const phase of ["blocked", "awaiting-activity"]) {
+      const { next } = yield* fixture(phase).run({ start: true })
+      assert.match(next, /not ready for review\..*nanny capture worker.*report what it waits for/u)
+    }
   })
 )
 effectTest(

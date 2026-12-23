@@ -22,9 +22,14 @@ pnpm probe:linux
 pnpm probe:process
 ```
 
-They use a private Rex server, scripted agents, disposable containers and an isolated Codex App Server with a local model fixture. `probe:linux` downloads Rex into its container. `probe:process` runs real executables under long, spaced and non-ASCII paths on macOS and in a Linux container. Each probe leaves its temporary directory in place and prints the path. Run the probes one or two at a time: they have deadlines, and a loaded machine misses them.
+They use a private Rex server, scripted agents, disposable containers and an isolated Codex App Server with a local model fixture. `probe:linux` downloads Rex into its container. `probe:process` runs real executables under long, spaced and non-ASCII paths on macOS and in a Linux container. Each probe removes what it created, also after a failure. Set `NANNY_PROBE_KEEP=1` to retain it for diagnosis. Run the probes one or two at a time: they have deadlines, and a loaded machine misses them.
 
-Each lab probe prints the duration of every check and a summary of where the time went, and keeps the spans in `trace.jsonl` in its directory. A probe that times out also prints the controller's state. [`NANNY_TRACE`](docs/setup.md#controller) writes the same spans for any `nanny` process.
+Each lab probe prints the duration of every check and a summary of where the time went, and writes the spans to `trace.jsonl` in its directory, which `NANNY_PROBE_KEEP=1` keeps. A probe that fails also prints the controller's state. [`NANNY_TRACE`](docs/setup.md#controller) writes the same spans for any `nanny` process.
+
+Two probes run a real agent and are started by hand:
+
+- `node research/probes/real-codex.mjs` drives the real Codex TUI in a container against a local model fixture. It needs no account.
+- `node --import tsx research/probes/real-agents.mjs CASE NEW_DIRECTORY` runs a [live case](research/evals/live-cases.json) with signed-in agents. It uses model quota and needs explicit opt-in. The directory must be new, below a folder that Claude Code trusts, and it is kept as evidence. Set `NANNY_LIVE_CODEX` to the qualified Codex executable.
 
 Ordinary tests and the lifecycle probe are offline. No check here establishes real terminal acceptance or physical Escape-key behavior. Live qualification requires explicit opt-in and disposable panes, never existing user agents.
 

@@ -175,17 +175,20 @@ virtualTest(
   })
 )
 virtualTest(
-  "a closed block loses its registration after identity checks fail",
+  "a closed block keeps its registration and pair however long identity checks fail",
   Effect.gen(function* () {
-    let alive = true
-    const { emit, service } = yield* setup(() =>
-      alive ? Effect.void : Effect.fail(new IdentityError({ cause: "gone" }))
+    let reachable = true
+    const { emit, pastes, service } = yield* setup(() =>
+      reachable ? Effect.void : Effect.fail(new IdentityError({ cause: "no answer" }))
     )
-    alive = false
+    reachable = false
     yield* emit(0, "block_closed", { block_id: "block:worker" })
-    yield* Effect.sleep("9 seconds")
-    assert.deepEqual(yield* service.registrations, ["reviewer"])
-  })
+    yield* Effect.sleep("5 minutes")
+    assert.deepEqual([...(yield* service.registrations)].sort(), ["reviewer", "worker"])
+    assert.equal((yield* service.controller.status("worker")).binding?.target.id, "reviewer")
+    assert.equal(pastes(), 0)
+  }),
+  "50 millis"
 )
 virtualTest(
   "rejections keep the underlying reason",

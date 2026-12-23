@@ -1,12 +1,15 @@
 import { randomUUID } from "node:crypto"
-import { Data, Effect, Ref, Schedule } from "effect"
+import { Data, Effect, Option, Ref, Schedule } from "effect"
 import { makeController } from "./controller.js"
 import type { SourceEvent } from "./controller.js"
 import { Delivery } from "./delivery.js"
 import { isTerminal } from "./model.js"
-import type { Outcome, Participant, RegisteredInstance, SourceState, VerifiedProcessIdentity } from "./model.js"
+import type { Ending, Outcome, Participant, RegisteredInstance, SourceState, VerifiedProcessIdentity } from "./model.js"
 import { Observation, recovery } from "./observation.js"
 import type { Activity, ObservationEvent } from "./observation.js"
+import { stopped } from "./runtime.js"
+import { missedTurn, reported, sameActivity, sameStop, startedTurn, stopOutcome } from "./stops.js"
+import type { WaitingEvent } from "./stops.js"
 export class ServiceError extends Data.TaggedError("ServiceError")<{ readonly message: string }> {}
 interface Listener {
   readonly instance: Participant
@@ -15,9 +18,13 @@ interface Listener {
   readonly active: boolean
   readonly storing: number
   readonly floor: string
+  // Counts events, so that retries of an older one stop.
+  readonly events: number
 }
-type WaitingEvent = Extract<ObservationEvent, { readonly type: "waiting" }>
-const threadRecovery = Schedule.min([Schedule.exponential("500 millis"), Schedule.spaced("10 seconds")])
+const blockedPatience = "60 seconds"
+const turnPatience = "10 seconds"
+const turnPause = "500 millis"
+const endingPause = "10 seconds"
 const fail = (message: string) => Effect.fail(new ServiceError({ message }))
 export const makeService = Effect.gen(function* () {
   const observation = yield* Observation
@@ -35,18 +42,43 @@ export const makeService = Effect.gen(function* () {
       const row = lookup(rows, entry.instance.id)
       return row?.token === entry.token ? { ...rows, [entry.instance.id]: f(row) } : rows
     })
-  const remove = (id: string) =>
+  const unfollow = (id: string) =>
     Effect.gen(function* () {
       const previous = yield* Ref.modify(entries, (rows) => [
         lookup(rows, id),
         Object.fromEntries(Object.entries(rows).filter(([key]) => key !== id))
       ])
       if (previous) yield* Effect.sync(previous.close)
-      yield* controller.remove(id)
     })
+  const remove = (id: string) => Effect.andThen(unfollow(id), controller.remove(id))
   const removeCurrent = (entry: Listener) =>
     Effect.gen(function* () {
       if ((yield* get(entry.instance.id))?.token === entry.token) yield* remove(entry.instance.id)
+    })
+  const current = ({ instance, token }: Listener) => Effect.map(get(instance.id), (row) => row?.token === token)
+  const end = (entry: Listener, ending: Ending) =>
+    Effect.gen(function* () {
+      const { id } = entry.instance
+      if (!(yield* current(entry))) return
+      // Without a reviewer there is nobody to tell.
+      if ((yield* controller.status(id)).binding === undefined) return yield* remove(id)
+      yield* unfollow(id)
+      yield* controller.end(id, ending)
+    })
+  // Rex reports no reliable event when an agent dies, so its process is checked from time to time.
+  const endIfGone = (entry: Listener) =>
+    Effect.gen(function* () {
+      const ending = yield* observation.ending(entry.instance)
+      if (ending !== undefined) yield* end(entry, ending)
+    }).pipe(Effect.ignore)
+  // Another process or conversation takes this worker's place, so its supervision is over in any case.
+  const displace = (entry: Listener) => Effect.andThen(endIfGone(entry), end(entry, "replaced"))
+  const awaitEnd = (entry: Listener) =>
+    Effect.gen(function* () {
+      do {
+        yield* Effect.sleep(endingPause)
+        yield* endIfGone(entry)
+      } while (yield* current(entry))
     })
   const close = () =>
     Effect.gen(function* () {
@@ -77,31 +109,33 @@ export const makeService = Effect.gen(function* () {
     Effect.gen(function* () {
       const { activity } = event
       const { id } = entry.instance
-      if (["done", "idle"].includes(activity.state)) yield* controller.receiverReady(id)
+      if (stopped.includes(activity.state)) yield* controller.receiverReady(id)
       if (row.storing !== 0 || activity.updated_at <= row.floor) return
       const { candidate } = yield* controller.status(id)
       const missed = missedTurn(row, event)
       if (missed) yield* observe(entry, { type: "working" })
-      const outcome = stopOutcome(entry.instance, row.active || missed, activity, candidate?.outcome)
-      if (outcome !== undefined) yield* confirmStop(entry, activity, yield* controller.status(id), outcome)
+      const outcome = stopOutcome(entry.instance, row.active || missed, activity, reported(candidate))
+      if (outcome === undefined) return
+      const before = yield* controller.status(id)
+      // A user at the desk answers a prompt sooner than this. Then the worker has moved on and nothing is reported.
+      if (outcome === "blocked") yield* Effect.sleep(blockedPatience)
+      yield* confirmStop(entry, activity, before, outcome)
     })
   const launch = (effect: Effect.Effect<void, unknown>) => {
     run(Effect.forkIn(effect, scope))
   }
-  // A thread outlives outages of its server, so only its removal ends the observation.
+  // An outage postpones an event. Only a newer event or the end of the registration cancels it.
   const follow = (entry: Listener, event: ObservationEvent) =>
-    isTerminal(entry.instance)
-      ? observe(entry, event).pipe(
-          Effect.retry(recovery),
-          Effect.catchCause(() => removeCurrent(entry))
-        )
-      : observe(entry, event).pipe(Effect.retry(threadRecovery))
-  const watch = (entry: Listener) =>
-    observation.watch(
-      entry.instance,
-      (event) => launch(follow(entry, event)),
-      () => launch(removeCurrent(entry))
-    )
+    Effect.gen(function* () {
+      yield* update(entry, (row) => ({ ...row, events: row.events + 1 }))
+      const own = yield* get(entry.instance.id)
+      const latest = Effect.map(
+        get(entry.instance.id),
+        (row) => row?.token === entry.token && row.events === own?.events
+      )
+      yield* observe(entry, event).pipe(Effect.retry({ schedule: recovery, while: () => latest }))
+    })
+  const watch = (entry: Listener) => observation.watch(entry.instance, (event) => launch(follow(entry, event)))
   const supersede = (candidate: Participant, key: string) =>
     Effect.gen(function* () {
       const existing = yield* get(candidate.id)
@@ -112,6 +146,7 @@ export const makeService = Effect.gen(function* () {
         .verify(existing.instance)
         .pipe(Effect.match({ onFailure: () => false, onSuccess: () => true }))
       if (live) return yield* fail("Registration ID belongs to another live pane")
+      yield* displace(existing)
       yield* removeCurrent(existing)
     })
   const register = (candidate: Participant) =>
@@ -126,6 +161,8 @@ export const makeService = Effect.gen(function* () {
           Effect.gen(function* () {
             yield* supersede(candidate, key)
             const instance = yield* observation.enroll(candidate)
+            for (const row of Object.values(yield* Ref.get(entries)))
+              if (replaces(instance, row.instance, delivery.route)) yield* displace(row)
             yield* remove(instance.id)
             for (const [id, row] of Object.entries(yield* Ref.get(entries)))
               if (delivery.route(row.instance) === key) yield* remove(id)
@@ -133,7 +170,15 @@ export const makeService = Effect.gen(function* () {
               Effect.gen(function* () {
                 yield* controller.register(instance)
                 const token = yield* Ref.updateAndGet(serial, (n) => n + 1)
-                const entry: Listener = { instance, token, close: () => {}, active: false, storing: 0, floor: "" }
+                const entry: Listener = {
+                  instance,
+                  token,
+                  close: () => {},
+                  active: false,
+                  storing: 0,
+                  floor: "",
+                  events: 0
+                }
                 yield* Ref.update(entries, (rows) => ({ ...rows, [instance.id]: entry }))
                 const unsubscribe = yield* restoreSubscription(watch(entry)).pipe(
                   Effect.onExit((exit) => (exit._tag === "Failure" ? removeCurrent(entry) : Effect.void))
@@ -141,6 +186,7 @@ export const makeService = Effect.gen(function* () {
                 if ((yield* get(instance.id))?.token === token)
                   yield* update(entry, (r) => ({ ...r, close: unsubscribe }))
                 else yield* Effect.sync(unsubscribe)
+                yield* Effect.forkIn(awaitEnd(entry), scope)
               })
             )
           })
@@ -153,7 +199,7 @@ export const makeService = Effect.gen(function* () {
   const refresh = (entry: Listener) =>
     Effect.gen(function* () {
       const activity = yield* observation.activity(entry.instance)
-      if (activity !== undefined && ["done", "idle", "error"].includes(activity.state))
+      if (activity !== undefined && stopped.includes(activity.state))
         yield* Effect.forkIn(follow(entry, { type: "waiting", activity }), scope)
     })
   const event = (id: string, input: SourceEvent, origin?: VerifiedProcessIdentity) =>
@@ -208,9 +254,16 @@ export const makeService = Effect.gen(function* () {
       yield* controller.describe(instance)
       yield* Ref.update(aliases, (all) => ({ ...all, [candidate.id]: known.id }))
     })
+  // Accepted input does not prove a turn, so the worker's own status must show one.
+  const renewed = ({ activity, instance }: SourceState, before: Activity | undefined) =>
+    Effect.gen(function* () {
+      const now = yield* Effect.option(observation.activity(instance))
+      const ran = (yield* controller.status(instance.id)).activity > activity
+      if (Option.isNone(now) || !startedTurn(before, now.value, ran)) return yield* fail("No turn yet")
+    }).pipe(Effect.retry(Schedule.spaced(turnPause)), Effect.timeoutOption(turnPatience), Effect.map(Option.isSome))
   const capture = (id: string) =>
     Effect.gen(function* () {
-      const { instance } = yield* controller.status(id)
+      const { instance } = yield* controller.live(id)
       yield* observation.verify(instance)
       return yield* observation.evidence(instance)
     })
@@ -224,7 +277,7 @@ export const makeService = Effect.gen(function* () {
     })
   const reconcile = (id: string): Effect.Effect<Phase, unknown> =>
     Effect.gen(function* () {
-      const before = yield* controller.status(id)
+      const before = yield* controller.live(id)
       yield* observation.verify(before.instance)
       const record = yield* observation.activity(before.instance)
       const phase = workerPhase(record?.state, before)
@@ -266,40 +319,19 @@ export const makeService = Effect.gen(function* () {
         if (!isTerminal(caller.instance) || !sameOrigin(caller.instance.identity, origin))
           return yield* fail("Caller is not the registered reviewer")
         yield* observation.verify(caller.instance)
-        if (initial) return yield* controller.assign(id, reviewer, text)
-        if (review === undefined) return yield* fail("Provide a current review")
-        return yield* controller.continue(id, reviewer, review, text)
+        if (!initial && review === undefined) return yield* fail("Provide a current review")
+        const worker = yield* controller.live(id)
+        const before = yield* observation.activity(worker.instance)
+        const sent =
+          review === undefined || initial
+            ? yield* controller.assign(id, reviewer, text)
+            : yield* controller.continue(id, reviewer, review, text)
+        return { ...sent, turn: (yield* renewed(worker, before)) ? "started" : "not-observed" }
       }),
     registrations: Ref.get(entries).pipe(Effect.map((rows) => Object.keys(rows)))
   }
 })
 export type Service = Effect.Success<typeof makeService>
-// A finished status that is newer than the last reviewed stop shows a turn that nobody observed.
-function missedTurn(row: Listener, { activity, resumed }: WaitingEvent) {
-  return resumed === true && !row.active && row.floor !== "" && ["done", "error"].includes(activity.state)
-}
-function stopOutcome(instance: Participant, active: boolean, activity: Activity, candidate: Outcome | undefined) {
-  if (activity.outcome !== undefined) return active ? activity.outcome : undefined
-  return waitingOutcome(activity.state, active, candidate, isTerminal(instance) ? instance.stopSource : undefined)
-}
-// A hook-reported stop follows its terminal status. Without hooks, the terminal status is the only stop signal.
-export function waitingOutcome(
-  state: string,
-  active: boolean,
-  candidate: Outcome | undefined,
-  stopSource: RegisteredInstance["stopSource"] = "hooks"
-): Outcome | undefined {
-  if (state === "done" && candidate !== undefined) return candidate
-  if (!active) return
-  if (state === "idle" && candidate === "interrupted") return candidate
-  const outcomes = new Map<string, Outcome>([
-    ["error", "failed"],
-    ["idle", "unknown"],
-    ...(stopSource === "terminal" ? ([["done", "unknown"]] satisfies [string, Outcome][]) : [])
-  ])
-  return outcomes.get(state)
-}
-
 export function sameOrigin(left: VerifiedProcessIdentity, right: VerifiedProcessIdentity): boolean {
   return (
     left._tag === right._tag &&
@@ -315,6 +347,13 @@ function sameContainer(left: VerifiedProcessIdentity, right: VerifiedProcessIden
   return right._tag === "Docker" && left.containerId === right.containerId
 }
 
+// Whether another process or conversation takes the ID or the pane of a registered agent.
+function replaces(next: Participant, old: Participant, route: (participant: Participant) => string | undefined) {
+  if (!isTerminal(next) || !isTerminal(old)) return false
+  const sessions = new Set([next.logicalSessionId, old.logicalSessionId].filter((id) => id !== undefined))
+  if (sameOrigin(next.identity, old.identity) && sessions.size <= 1) return false
+  return next.id === old.id || route(next) === route(old)
+}
 function olderEnrollment(candidate: Participant, existing: Participant): boolean {
   if (!isTerminal(existing) || !isTerminal(candidate)) return false
   if (candidate.enrollmentRevision === undefined || existing.enrollmentRevision === undefined) return false
@@ -334,18 +373,8 @@ function workerPhase(state: string | undefined, { continuation }: SourceState): 
   if (state === "working") return { phase: "working" }
   if (continuation !== undefined)
     return { phase: "awaiting-activity", message: `Input was ${continuation._tag}; the worker has not started a turn` }
-  if (state !== undefined && ["done", "idle", "error"].includes(state)) return { phase: "review-required" }
+  if (state !== undefined && stopped.includes(state)) return { phase: "review-required" }
   return { phase: "blocked", message: `Worker reports ${state ?? "no single status"}` }
-}
-function sameActivity(left: Activity | undefined, right: Activity | undefined): boolean {
-  return left?.updated_at === right?.updated_at && left?.state === right?.state
-}
-function sameStop(before: SourceState, after: SourceState): boolean {
-  return (
-    after.registration === before.registration &&
-    after.activity === before.activity &&
-    after.generation === before.generation
-  )
 }
 function lookup<A>(rows: Readonly<Record<string, A>>, key: string): A | undefined {
   return Object.hasOwn(rows, key) ? rows[key] : undefined

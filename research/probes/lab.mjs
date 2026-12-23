@@ -1,10 +1,13 @@
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
-import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { checkInterrupt, createRoot, runProbe, say, sleep, stopProcess } from "./cleanup.mjs"
+export { say, sleep }
 // Private Rex server, packaged nanny and scripted agents in one temporary directory.
 // It never contacts the user's Rex server, controller, settings or a model.
-export const root = mkdtempSync(process.platform === "darwin" ? "/private/tmp/nanny-lab-" : "/tmp/nanny-lab-")
+// The path is short because a socket path has a length limit.
+export const root = createRoot("/tmp", "nanny-lab-")
 export const server = `unix://${join(root, "rex.sock")}`
 const portBase = 20000
 const port = portBase + (process.pid % portBase)
@@ -16,8 +19,12 @@ for (const name of ["REX_BLOCK", "REX_SESSION", "NANNY_CONTAINER_EXECUTABLE", "N
 const results = []
 const pause = 200
 const patience = 90000
-export const sleep = (milliseconds) => Atomics.wait(new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT)), 0, 0, milliseconds)
-export const run = (program, args, options = {}) => spawnSync(program, args, { encoding: "utf8", env, cwd: root, ...options })
+// No probe command takes this long, unless the program it asks has stopped answering.
+const commandLimit = 180000
+export const run = (program, args, options = {}) => {
+  checkInterrupt()
+  return spawnSync(program, args, { encoding: "utf8", env, cwd: root, timeout: commandLimit, killSignal: "SIGKILL", ...options })
+}
 export const must = (program, args, options) => {
   const result = run(program, args, options)
   assert.equal(result.status, 0, `${program} ${args.join(" ")}\n${result.stdout}${result.stderr}`)
@@ -31,20 +38,25 @@ export const until = (description, probe) => {
     if (value) return value
     sleep(pause)
   }
-  process.stdout.write(`${controllerState()}\n`)
   return assert.fail(`Timed out: ${description}`)
 }
-// What the controller knew when a probe gave up, so that a missed deadline can be told from a lost event.
-const controllerState = () => {
-  const answer = run(nanny, ["doctor"]).stdout
-  const ids = answer === "" ? [] : JSON.parse(answer).registrations
-  return ids.map((id) => run(nanny, ["status", id]).stdout.trim()).join("\n")
+export const status = (id) => JSON.parse(run(nanny, ["status", id]).stdout).result
+const logTail = 2000
+// What the controller knew when a run failed, so that a missed deadline can be told from a lost event.
+const diagnose = () => {
+  daemon.rex?.kill("SIGCONT")
+  if (existsSync(nanny)) {
+    const { registrations = [] } = JSON.parse(run(nanny, ["doctor"]).stdout || "{}")
+    for (const id of registrations) say(run(nanny, ["status", id]).stdout.trim())
+  }
+  const log = join(env.XDG_STATE_HOME, "robonanny", "controller", "controller.log")
+  if (existsSync(log)) say(readFileSync(log, "utf8").slice(-logTail))
 }
 export const check = (name, probe) => {
   const begun = performance.now()
   const evidence = probe()
   results.push(name)
-  process.stdout.write(`ok ${results.length} ${name}${typeof evidence === "string" ? ` [${evidence}]` : ""} (${Math.round(performance.now() - begun)} ms)\n`)
+  say(`ok ${results.length} ${name}${typeof evidence === "string" ? ` [${evidence}]` : ""} (${Math.round(performance.now() - begun)} ms)`)
 }
 export const entries = (path) =>
   existsSync(path)
@@ -83,7 +95,9 @@ export const build = (target, file) => {
     must("bun", ["build", source, "--compile", `--target=${target}`, `--outfile=${cached}`])
   copyFileSync(cached, file, constants.COPYFILE_FICLONE)
 }
-export const controllerPid = () => run("pgrep", ["-f", `nanny serve ${port}`]).stdout.trim()
+// Every executable that a lab installs lies in its own directory, so its path identifies the processes of this run.
+const ownProcesses = (path) => run("pgrep", ["-f", `^${join(root, path)}`]).stdout.split("\n").filter(Boolean).map(Number)
+export const controllerPid = () => ownProcesses(`bin/nanny serve ${port}`).join("\n")
 const repository = join(import.meta.dirname, "..", "..")
 export const installer = (...args) => run(process.execPath, ["scripts/install.mjs", ...args], { cwd: repository })
 const daemon = { rex: undefined }
@@ -135,15 +149,32 @@ const timings = () => {
       `time ${name}: ${calls} calls, ${failed} failed, median ${Math.round(median)} ms, longest ${Math.round(longest)} ms, total ${Math.round(total)} ms`)
     .join("\n")
 }
-export const runLab = (scenario, cleanup) => {
+// Stops Rex for a while. Nothing here may call Rex before it continues.
+export const pauseRex = (milliseconds) => {
+  daemon.rex.kill("SIGSTOP")
   try {
-    scenario()
-    process.stdout.write(`${results.length} checks passed\n`)
+    sleep(milliseconds)
   } finally {
-    const listening = controllerPid()
-    if (listening !== "") process.kill(Number(listening))
-    cleanup()
-    daemon.rex?.kill()
-    process.stdout.write(`${timings()}\nkept ${root}\n`)
+    daemon.rex.kill("SIGCONT")
   }
 }
+const stopLab = (cleanup) => {
+  try {
+    cleanup()
+  } finally {
+    for (const pid of ownProcesses("bin/nanny serve")) stopProcess("controller", pid)
+    if (daemon.rex !== undefined) stopProcess("private Rex server", daemon.rex.pid)
+    for (const pid of ownProcesses("")) stopProcess("agent", pid)
+    say(timings())
+  }
+}
+// Call it last. `cleanup` ends what only this scenario started.
+export const runLab = (scenario, cleanup = () => {}) =>
+  runProbe(
+    root,
+    () => {
+      scenario()
+      say(`${results.length} checks passed`)
+    },
+    { diagnose, stop: () => stopLab(cleanup) }
+  )

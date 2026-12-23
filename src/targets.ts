@@ -106,8 +106,14 @@ const agentPane = Effect.fn("agentPane")(function* (pane: Pane) {
   const raw = yield* rex.request(pane.address, { type: "status" })
   const records = (yield* decodeOutput("rex pane status", Status)(raw)).records
   const root = records.find((record) => record.id === undefined || record.id === "")
-  const kind = agentApps.get(root?.app ?? "")
-  if (root === undefined || kind === undefined) return undefined
+  // An agent that asks about trust or a login at startup has not reported itself yet.
+  if (root === undefined)
+    return records.some(({ state }) => state === "blocked") ? { ...pane, prompt: true } : undefined
+  return yield* rootAgent(pane, root)
+})
+const rootAgent = Effect.fn("rootAgent")(function* (pane: Pane, root: (typeof Status.Type)["records"][number]) {
+  const kind = agentApps.get(root.app ?? "")
+  if (kind === undefined) return undefined
   const process = yield* paneProcess(pane.address)
   const owner = [process.foreground, process.child].find((row) => row?.pid === root.owner?.pid)
   if (owner === undefined || owner === null) return undefined
@@ -117,21 +123,28 @@ const agentPane = Effect.fn("agentPane")(function* (pane: Pane) {
 const inspectPanes = Effect.fn("inspectPanes")(function* (panes: readonly Pane[]) {
   const agents: AgentPane[] = []
   const failed: Pane[] = []
+  const prompting: Pane[] = []
   const results = yield* Effect.forEach(panes, (pane) => Effect.option(agentPane(pane)), { concurrency: 4 })
   for (const [index, result] of results.entries()) {
     const pane = panes[index]
     if (Option.isNone(result) && pane !== undefined) failed.push(pane)
-    if (Option.isSome(result) && result.value !== undefined) agents.push(result.value)
+    if (Option.isSome(result) && result.value !== undefined)
+      if ("prompt" in result.value) prompting.push(result.value)
+      else agents.push(result.value)
   }
-  return { agents, failed }
+  return { agents, failed, prompting }
 })
 const surveyPanes = Effect.fn("surveyPanes")(function* (server: string) {
   const first = yield* inspectPanes(yield* listPanes(server))
-  if (first.failed.length === 0) return { agents: first.agents, unknown: [] }
+  if (first.failed.length === 0) return { ...first, unknown: [] }
   // A pane can close between listing and inspection, so look again only at those that still exist.
   const remaining = new Set((yield* listPanes(server)).map((pane) => pane.address.blockId))
   const second = yield* inspectPanes(first.failed.filter((pane) => remaining.has(pane.address.blockId)))
-  return { agents: [...first.agents, ...second.agents], unknown: second.failed }
+  return {
+    agents: [...first.agents, ...second.agents],
+    prompting: [...first.prompting, ...second.prompting],
+    unknown: second.failed
+  }
 })
 export const listAgentPanes = (server: string) => Effect.map(surveyPanes(server), ({ agents }) => agents)
 export const resolveSelf = Effect.fn("resolveSelf")(function* (server: string) {
@@ -160,16 +173,22 @@ export const resolveWorker = Effect.fn("resolveWorker")(function* (
   conversation: string | undefined
 ) {
   if (match.trim() === "") return yield* new TargetError({ message: "Name the worker pane" })
-  const { agents, unknown } = yield* surveyPanes(server)
+  const { agents, prompting, unknown } = yield* surveyPanes(server)
   const exact = agents.filter((pane) => pane.address.blockId === match)
   // An agent's title is known only after inspection, so any unreadable pane could be a second match.
   if (exact.length === 0 && unknown.length > 0)
     return yield* new TargetError({
       message: `Could not inspect ${unknown.map((pane) => `${pane.label} (${pane.address.blockId})`).join("; ")}. Repeat, or name the worker by block ID`
     })
-  const wanted = match.toLowerCase()
+  const named = (pane: Pane) => pane.address.blockId === match || pane.label.toLowerCase().includes(match.toLowerCase())
+  const matches = exact.length > 0 ? exact : agents.filter(named)
+  const asking = prompting.filter(named)
+  if (matches.length === 0 && asking.length > 0)
+    return yield* new TargetError({
+      message: `${asking.map((pane) => `${pane.label} (${pane.address.blockId})`).join("; ")} waits at a trust, login or other startup prompt. It belongs to the user. Repeat after it is answered`
+    })
   const pane = yield* exactlyOne(
-    exact.length > 0 ? exact : agents.filter((candidate) => candidate.label.toLowerCase().includes(wanted)),
+    matches,
     agents,
     `agent pane matching "${match}"`,
     (candidate) => `${candidate.label} (${candidate.kind}, ${candidate.state}, ${candidate.address.blockId})`
