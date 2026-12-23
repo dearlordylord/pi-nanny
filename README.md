@@ -12,6 +12,10 @@ For example, attach a Pi worker to a Claude Code supervisor. When Pi stops, Clau
 
 RoboNanny requires Rex and a controller running on your Mac.
 
+![A Pi worker stops before verification; its Codex supervisor sends it back to run checks and reviews the result.](assets/demo/goal-supervision.gif)
+
+*Illustrative workflow: Pi worker, Codex supervisor.*
+
 ## Supported agents
 
 | Agent | Worker | Supervisor |
