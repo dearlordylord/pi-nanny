@@ -87,6 +87,7 @@ function dispatch(service: Service, request: Request) {
         yield* service.controller.detach(request.id)
         return { stored: true }
       case "remove":
+        yield* service.controller.status(request.id)
         yield* service.remove(request.id)
         return { stored: true }
       case "status":

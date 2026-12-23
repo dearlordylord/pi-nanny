@@ -69,6 +69,6 @@ effectTest(
     assert.equal((yield* nanny(outside, "remove", "worker")).failed, false)
     yield* Effect.sleep("50 millis")
     assert.equal(daemon.clients.size, 0)
-    assert.equal((yield* Effect.exit(service.controller.status("worker")))._tag, "Failure")
+    assert.match((yield* nanny(outside, "remove", "worker")).output, /Unknown registration/u)
   })
 )
