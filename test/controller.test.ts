@@ -17,6 +17,7 @@ const setup = (ready: ControllerPort["ready"] = () => Effect.void) =>
     const writes = yield* Ref.make<readonly string[]>([])
     const controller = yield* makeController({
       verify: () => Effect.void,
+      deliver: () => Effect.die("This test has no daemon thread"),
       ready,
       paste: (_instance, text) => Ref.update(writes, (a) => [...a, text]),
       enter: () => Ref.update(writes, (a) => [...a, "enter"])
@@ -90,6 +91,7 @@ for (const stage of ["paste", "enter"]) {
         const blocked = Effect.andThen(Deferred.succeed(atWrite, undefined), Deferred.await(release))
         const controller = yield* makeController({
           verify: () => Effect.void,
+          deliver: () => Effect.die("This test has no daemon thread"),
           ready: () => Effect.void,
           paste: () =>
             Effect.andThen(
@@ -131,6 +133,7 @@ effectTest(
     const { controller } = yield* setup()
     const fresh = yield* makeController({
       verify: () => Effect.void,
+      deliver: () => Effect.die("This test has no daemon thread"),
       ready: () => Effect.void,
       paste: () => Effect.void,
       enter: () => Effect.void
@@ -183,6 +186,7 @@ effectTest(
     const writes = yield* Ref.make<readonly string[]>([])
     const controller = yield* makeController({
       verify: () => Effect.void,
+      deliver: () => Effect.die("This test has no daemon thread"),
       ready: () => Effect.void,
       paste: (_target, text) => Ref.update(writes, (values) => [...values, text]),
       enter: () => Ref.update(writes, (values) => [...values, "enter"])
@@ -213,6 +217,7 @@ for (const stage of ["ready", "paste", "enter"]) {
       })
       const controller = yield* makeController({
         verify: () => Effect.void,
+        deliver: () => Effect.die("This test has no daemon thread"),
         ready: () => (stage === "ready" ? pause : Effect.void),
         paste: () => (stage === "paste" ? pause : Effect.void),
         enter: () => (stage === "enter" ? pause : Effect.void)

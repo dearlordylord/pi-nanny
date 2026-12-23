@@ -33,11 +33,13 @@ export const statusRecords = Effect.fn("statusRecords")(function* (instance: Ter
 })
 const delivery = <A, E>(operation: string, effect: Effect.Effect<A, E>) =>
   effect.pipe(Effect.mapError((cause) => new DeliveryError({ operation, cause })))
-export function receiverPort<E>(
+export function receiverPort<E, F>(
   rex: RexApi,
-  verify: (instance: RegisteredInstance) => Effect.Effect<void, E>
+  verify: (instance: RegisteredInstance) => Effect.Effect<void, E>,
+  deliver: (...args: Parameters<ControllerPort["deliver"]>) => Effect.Effect<void, F>
 ): ControllerPort {
   return {
+    deliver: (...args) => delivery("deliver", deliver(...args)),
     verify: (instance) => delivery("verify", verify(instance)),
     ready: (instance) =>
       delivery(

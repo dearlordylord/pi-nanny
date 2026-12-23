@@ -74,8 +74,7 @@ export interface ThreadConnection {
   readonly recentTurns: Effect.Effect<readonly ThreadSnapshot["turn"][], DaemonError>
   /** Codex answers before the text reaches the conversation. On a busy thread the text joins the running turn. */
   readonly startTurn: (text: string, marker: string) => Effect.Effect<TurnId, DaemonError>
-  /** Whether the text sent with this marker is in the turn's part of the conversation. */
-  readonly holds: (turnId: TurnId, marker: string) => Effect.Effect<boolean, DaemonError>
+  readonly turnHolds: (turnId: TurnId, marker: string) => Effect.Effect<boolean, DaemonError>
   readonly transcript: Effect.Effect<string, DaemonError>
 }
 export class CodexDaemon extends Context.Service<
@@ -153,7 +152,7 @@ const open = Effect.fnUntraced(function* ({ daemon, threadId }: DaemonThread) {
         })
       )
   })
-  const call = <A>(method: string, params: object, result: Schema.Codec<A, unknown>) =>
+  const callUntilClosed = <A>(method: string, params: object, result: Schema.Codec<A, unknown>) =>
     Effect.gen(function* () {
       const id = yield* Ref.updateAndGet(serial, (n) => n + 1)
       const reply = yield* Deferred.make<unknown, DaemonError>()
@@ -170,7 +169,7 @@ const open = Effect.fnUntraced(function* ({ daemon, threadId }: DaemonThread) {
       )
     )
   const request = <A>(method: string, params: object, result: Schema.Codec<A, unknown>) =>
-    call(method, params, result).pipe(
+    callUntilClosed(method, params, result).pipe(
       Effect.timeoutOrElse({ duration: requestTimeout, orElse: () => Effect.fail(lost) })
     )
 
@@ -231,12 +230,13 @@ const open = Effect.fnUntraced(function* ({ daemon, threadId }: DaemonThread) {
     status,
     snapshot,
     recentTurns: newestTurns(recentTurnLimit),
-    // A slow reply is not a lost one. Only the end of the connection leaves it unknown whether the text went out.
     startTurn: (text, marker) =>
-      call("turn/start", { threadId, input: [{ type: "text", text }], clientUserMessageId: marker }, Started).pipe(
-        Effect.map(({ turn }) => turn.id)
-      ),
-    holds: (turnId, marker) =>
+      callUntilClosed(
+        "turn/start",
+        { threadId, input: [{ type: "text", text }], clientUserMessageId: marker },
+        Started
+      ).pipe(Effect.map(({ turn }) => turn.id)),
+    turnHolds: (turnId, marker) =>
       pagesHold(turnId, marker).pipe(
         Effect.catchIf(
           (error) => error.reason === "Unsupported",

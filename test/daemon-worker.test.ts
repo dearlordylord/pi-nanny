@@ -330,7 +330,7 @@ daemonTest(
     yield* daemon.store(worker.threadId, active, turn("t1", "inProgress"))
     yield* daemon.store(other.threadId, active, turn("o1", "inProgress"))
     yield* supervise(worker)
-    yield* assertFailure(service.controller.attach("supervisor", "worker"), /not a receiver/)
+    yield* assertFailure(service.controller.attach("supervisor", "worker"), /cycle/)
     for (const type of ["stop", "settled"] as const)
       yield* assertFailure(service.event("worker", { type, outcome: "completed" }), /no hook events/)
     yield* assertFailure(service.register({ ...other, id: "worker" }), /another live/)

@@ -215,9 +215,9 @@ effectTest(
       }
     })
     const connection = yield* open(daemon.thread)
-    assert.equal(yield* connection.holds(TurnId.make("t1"), "m1"), true)
-    assert.equal(yield* connection.holds(TurnId.make("t1"), "m2"), false)
-    assert.equal(yield* connection.holds(TurnId.make("t2"), "m1"), false)
+    assert.equal(yield* connection.turnHolds(TurnId.make("t1"), "m1"), true)
+    assert.equal(yield* connection.turnHolds(TurnId.make("t1"), "m2"), false)
+    assert.equal(yield* connection.turnHolds(TurnId.make("t2"), "m1"), false)
   })
 )
 effectTest(
@@ -239,9 +239,9 @@ effectTest(
       (yield* connection.recentTurns).map(({ id }) => id),
       ["t2", "t1"]
     )
-    assert.equal(yield* connection.holds(TurnId.make("t1"), "m1"), true)
-    assert.equal(yield* connection.holds(TurnId.make("t1"), "m2"), false)
-    assert.equal(yield* connection.holds(TurnId.make("t2"), "m1"), false)
+    assert.equal(yield* connection.turnHolds(TurnId.make("t1"), "m1"), true)
+    assert.equal(yield* connection.turnHolds(TurnId.make("t1"), "m2"), false)
+    assert.equal(yield* connection.turnHolds(TurnId.make("t2"), "m1"), false)
   })
 )
 

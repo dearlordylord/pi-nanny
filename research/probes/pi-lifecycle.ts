@@ -75,6 +75,7 @@ function observe(scenario: Scenario, root: string) {
     const notifications: string[] = []
     const controller = yield* makeController({
       verify: () => Effect.void,
+      deliver: () => Effect.die("This probe has no daemon thread"),
       ready: () => Effect.void,
       enter: () => Effect.void,
       paste: (_target, data) =>

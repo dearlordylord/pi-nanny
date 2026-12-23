@@ -61,15 +61,20 @@ export const Attribution = Schema.Struct({
 export type Attribution = typeof Attribution.Type
 export type Outcome = "completed" | "failed" | "interrupted" | "unknown"
 export type DeliveryResult =
-  | { readonly _tag: "Detached" | "Attached" }
+  | { readonly _tag: "Detached" | "Attached" | "Waiting" }
   | { readonly _tag: "HandedOff"; readonly outcome: Outcome }
   | { readonly _tag: "Failed" | "Unknown"; readonly message: string }
 export interface Candidate {
   readonly outcome: Outcome
 }
 export interface Binding {
-  readonly target: TerminalInstance
+  readonly target: RegisteredInstance
   readonly generation: number
+}
+export interface Attempt {
+  readonly serial: number
+  readonly generation: number
+  readonly result: DeliveryResult
 }
 export interface SourceState {
   readonly attribution: Attribution | undefined
@@ -79,7 +84,7 @@ export interface SourceState {
   readonly generation: number
   readonly binding: Binding | undefined
   readonly candidate: Candidate | undefined
-  readonly lastAttempt: { readonly generation: number; readonly result: DeliveryResult } | undefined
+  readonly lastAttempt: Attempt | undefined
   readonly result: DeliveryResult
 }
 export function occupantKey(instance: RegisteredInstance): string {

@@ -38,8 +38,7 @@ export function daemonFixture() {
   const connections = new Set<{ readonly threadId: string; readonly drop: () => void; readonly hint: () => void }>()
   const conversations = new Map<string, Conversation>()
   const network = { reachable: true, answering: true, cut: new Set<string>() }
-  /** What happens to texts from the outside: the thread may change just before one, refuse all, or lose a reply. */
-  const intake = { before: Effect.void, blocked: false, losesReply: false }
+  const intake = { before: Effect.void, blocked: false, refusals: 0, losesReply: false }
   const starts: { readonly threadId: string; readonly text: string }[] = []
   const open = Effect.fnUntraced(function* ({ threadId }: DaemonThread) {
     if (!network.reachable || network.cut.has(threadId)) return yield* Effect.fail(lost)
@@ -76,13 +75,17 @@ export function daemonFixture() {
       snapshot,
       status: Effect.map(snapshot, ({ status }) => status),
       recentTurns: Effect.map(conversation, ({ turns }) => turns.slice(0, recentTurnLimit)),
-      holds: (turnId, marker) =>
+      turnHolds: (turnId, marker) =>
         Effect.map(conversation, ({ messages }) =>
           messages.some((message) => message.turnId === turnId && message.marker === marker)
         ),
       startTurn: (text, marker) =>
         Effect.gen(function* () {
           yield* intake.before
+          if (intake.refusals > 0) {
+            intake.refusals -= 1
+            return yield* Effect.fail(new DaemonError({ reason: "Refused", message: "Server is draining" }))
+          }
           const id = yield* take(threadId, text, marker, yield* snapshot)
           if (intake.losesReply) {
             intake.losesReply = false
