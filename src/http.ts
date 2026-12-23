@@ -32,7 +32,7 @@ const Request = Schema.Union([
     registration: Schema.optional(Schema.String)
   }),
   Schema.Struct({
-    op: Schema.Literals(["detach", "status", "capture"]),
+    op: Schema.Literals(["detach", "remove", "status", "capture"]),
     id: InstanceId,
     registration: Schema.optional(Schema.String)
   })
@@ -85,6 +85,9 @@ function dispatch(service: Service, request: Request) {
         return { stored: true }
       case "detach":
         yield* service.controller.detach(request.id)
+        return { stored: true }
+      case "remove":
+        yield* service.remove(request.id)
         return { stored: true }
       case "status":
         return yield* service.controller.status(request.id)

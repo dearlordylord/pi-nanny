@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { runtimeHook } from "./enrollment.js"
+import { daemonWorker, runtimeHook } from "./enrollment.js"
 import { readFile as readFileCallback } from "node:fs"
 import { Data, Effect, Layer, Schema } from "effect"
 import { CodexDaemonLive } from "./codex-daemon.js"
@@ -42,6 +42,8 @@ function request(args: readonly string[]): Effect.Effect<Request, unknown> {
             yield* readFile(id, "utf8")
           )
         }
+      case "enroll":
+        return { op: "register", instance: yield* daemonWorker(id) }
       case "attach":
         if (target === undefined) return yield* Effect.fail(new CliError({ message: "Provide target registration ID" }))
         return { op: "attach", id, target }
@@ -50,7 +52,7 @@ function request(args: readonly string[]): Effect.Effect<Request, unknown> {
         return yield* hook(id, args)
       default:
         return {
-          op: yield* Schema.decodeUnknownEffect(Schema.Literals(["detach", "status", "capture"]))(operation),
+          op: yield* Schema.decodeUnknownEffect(Schema.Literals(["detach", "remove", "status", "capture"]))(operation),
           id
         }
     }
