@@ -6,8 +6,19 @@ import type { DaemonThread } from "../src/model.js"
 export type TurnStatus = ThreadSnapshot["turn"]["status"]
 export const idle: ThreadSnapshot["status"] = { type: "idle" }
 export const active: ThreadSnapshot["status"] = { type: "active", activeFlags: [] }
-export function turn(id: string, status: TurnStatus, completedAt: number | null = 1): ThreadSnapshot["turn"] {
-  return { id: TurnId.make(id), status, completedAt: status === "inProgress" ? null : completedAt, error: null }
+export function turn(
+  id: string,
+  status: TurnStatus,
+  completedAt: number | null = 1,
+  startedAt: number | null = 1
+): ThreadSnapshot["turn"] {
+  return {
+    id: TurnId.make(id),
+    status,
+    startedAt,
+    completedAt: status === "inProgress" ? null : completedAt,
+    error: null
+  }
 }
 const lost = new DaemonError({ reason: "Lost", message: "fixture connection lost" })
 

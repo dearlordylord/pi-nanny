@@ -1,6 +1,6 @@
 import { Effect, Ref, Schedule, ScopedRef, Stream } from "effect"
 import { CodexDaemon, DaemonError } from "./codex-daemon.js"
-import type { ThreadConnection, ThreadSnapshot, TurnId } from "./codex-daemon.js"
+import type { ThreadConnection, ThreadSnapshot } from "./codex-daemon.js"
 import type { DaemonThread, Outcome } from "./model.js"
 import { clientTimeout } from "./transport.js"
 
@@ -16,14 +16,29 @@ const recheckLimit = 4
 
 type Rest =
   | { readonly _tag: "Working" }
-  | { readonly _tag: "Settled"; readonly turnId: TurnId; readonly outcome: Outcome }
-  | { readonly _tag: "Unrecorded"; readonly turnId: TurnId }
+  | { readonly _tag: "Settled"; readonly outcome: Outcome }
+  | { readonly _tag: "Unrecorded" }
+type Turn = ThreadSnapshot["turn"]
+type FinishedTurn = Turn & { readonly status: Exclude<Turn["status"], "inProgress"> }
+function isOver(turn: Turn): turn is FinishedTurn {
+  // Codex relabels any unfinished turn of an inactive thread as interrupted; only a recorded end has a completion time.
+  return turn.status !== "inProgress" && (turn.status !== "interrupted" || turn.completedAt !== null)
+}
 function rest({ status, turn }: ThreadSnapshot): Rest {
   if (status.type === "active") return { _tag: "Working" }
-  // Codex relabels any unfinished turn of an inactive thread as interrupted; only a recorded end has a completion time.
-  if (turn.status === "inProgress" || (turn.status === "interrupted" && turn.completedAt === null))
-    return { _tag: "Unrecorded", turnId: turn.id }
-  return { _tag: "Settled", turnId: turn.id, outcome: turn.status }
+  return isOver(turn) ? { _tag: "Settled", outcome: turn.status } : { _tag: "Unrecorded" }
+}
+
+interface Latest {
+  readonly turn: Turn
+  readonly settled: boolean
+}
+// Editing an earlier prompt removes the newest turns, so an older turn can become the latest one again.
+// The IDs do not show the order, because some turns have random ones.
+function isNews(turn: Turn, known: Latest | undefined): boolean {
+  if (known === undefined) return true
+  if (turn.id === known.turn.id) return !known.settled
+  return turn.startedAt === null || known.turn.startedAt === null || turn.startedAt >= known.turn.startedAt
 }
 
 interface Report {
@@ -41,7 +56,7 @@ const refuse = (message: string) => Effect.fail(new DaemonError({ reason: "Refus
 
 export const openThread = Effect.fnUntraced(function* (thread: DaemonThread) {
   const daemon = yield* CodexDaemon
-  const settled = yield* Ref.make<TurnId | undefined>(undefined)
+  const known = yield* Ref.make<Latest | undefined>(undefined)
   const connect = (accept: (snapshot: ThreadSnapshot) => Effect.Effect<void, DaemonError>) =>
     daemon.open(thread).pipe(
       Effect.tap((opened) => Effect.flatMap(opened.snapshot, accept)),
@@ -51,8 +66,7 @@ export const openThread = Effect.fnUntraced(function* (thread: DaemonThread) {
   const connection = yield* ScopedRef.fromAcquire(
     connect((snapshot) => {
       if (snapshot.status.type === "notLoaded") return refuse("The thread is not loaded in this Codex daemon")
-      const now = rest(snapshot)
-      return now._tag === "Settled" ? Ref.set(settled, now.turnId) : Effect.void
+      return Ref.set(known, { turn: snapshot.turn, settled: isOver(snapshot.turn) })
     })
   )
   const read = <A>(ask: (current: ThreadConnection) => Effect.Effect<A, DaemonError>) =>
@@ -66,11 +80,11 @@ export const openThread = Effect.fnUntraced(function* (thread: DaemonThread) {
       const snapshot = yield* current.snapshot
       const now = rest(snapshot)
       if (now._tag === "Working") return yield* report.working
-      if (now.turnId === (yield* Ref.get(settled))) return
+      if (!isNews(snapshot.turn, yield* Ref.get(known))) return
       // Under systemError the agent may still be running, so only a recorded end counts.
       if (now._tag === "Settled" || (snapshot.status.type !== "systemError" && rechecks >= recheckLimit)) {
         yield* report.working
-        yield* Ref.set(settled, now.turnId)
+        yield* Ref.set(known, { turn: snapshot.turn, settled: true })
         return yield* report.settled(now._tag === "Settled" ? now.outcome : "interrupted")
       }
       yield* Effect.sleep(Math.min(recheckStep * (rechecks + 1), recheckMaximum))
@@ -78,8 +92,9 @@ export const openThread = Effect.fnUntraced(function* (thread: DaemonThread) {
   })
   return {
     verify: Effect.gen(function* () {
-      const now = rest(yield* read((current) => current.snapshot))
-      if (now._tag === "Working" || now.turnId !== (yield* Ref.get(settled)))
+      const snapshot = yield* read((current) => current.snapshot)
+      const last = yield* Ref.get(known)
+      if (rest(snapshot)._tag === "Working" || last?.settled !== true || snapshot.turn.id !== last.turn.id)
         return yield* refuse("The worker has resumed")
     }),
     transcript: read((current) => current.transcript),

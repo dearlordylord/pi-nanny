@@ -23,6 +23,7 @@ export type TurnId = typeof TurnId.Type
 const Turn = Schema.Struct({
   id: TurnId,
   status: Schema.Literals(["inProgress", "completed", "failed", "interrupted"]),
+  startedAt: Schema.NullOr(Schema.Number),
   completedAt: Schema.NullOr(Schema.Number),
   error: Schema.NullOr(Schema.Struct({ message: Schema.String }))
 })

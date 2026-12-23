@@ -188,6 +188,37 @@ daemonTest(
 )
 
 daemonTest(
+  "turns that come back when newer ones are removed never notify, and the next new turn does",
+  Effect.gen(function* () {
+    const { daemon, notifications, supervise } = yield* setup()
+    yield* daemon.store(worker.threadId, active, turn("t1", "inProgress", null, 10))
+    yield* supervise(worker)
+    yield* daemon.publish(worker.threadId, idle, turn("t0", "completed", 6, 5))
+    yield* settle
+    assert.deepEqual(notifications(), [])
+    yield* daemon.publish(worker.threadId, idle, turn("t2", "completed", 21, 20))
+    yield* settle
+    assert.deepEqual(notifications(), [["worker", "completed"]])
+    for (const [id, startedAt] of [
+      ["t1", 10],
+      ["t0", 5]
+    ] as const) {
+      yield* daemon.publish(worker.threadId, { type: "notLoaded" }, turn(id, "completed", 11, startedAt))
+      yield* daemon.publish(worker.threadId, idle, turn(id, "completed", 11, startedAt))
+      yield* daemon.drop
+      yield* pass(1000)
+      assert.equal(notifications().length, 1)
+    }
+    yield* daemon.publish(worker.threadId, idle, turn("t3", "failed", 31, 30))
+    yield* settle
+    assert.deepEqual(notifications().at(-1), ["worker", "failed"])
+    yield* daemon.publish(worker.threadId, idle, turn("undated", "completed", 41, null))
+    yield* settle
+    assert.equal(notifications().length, 3)
+  })
+)
+
+daemonTest(
   "an unrecorded interruption waits for the turn that is still finishing",
   Effect.gen(function* () {
     const { daemon, notifications, supervise } = yield* setup()
@@ -231,19 +262,19 @@ daemonTest(
   })
 )
 
-for (const resumed of ["announced", "unannounced"] as const) {
+for (const { change, name, now } of [
+  { name: "an announced resume", change: "publish", now: active },
+  { name: "an unannounced resume", change: "store", now: active },
+  { name: "an unannounced next turn that is already over", change: "store", now: idle }
+] as const) {
   daemonTest(
-    `an ${resumed} resume before the paste stops the delivery`,
+    `${name} before the paste stops the delivery`,
     Effect.gen(function* () {
       let resume = Effect.void
       const { daemon, notifications, service, supervise } = yield* setup({ verify: () => Effect.suspend(() => resume) })
       yield* daemon.store(worker.threadId, active, turn("t1", "inProgress"))
       yield* supervise(worker)
-      resume = (resumed === "announced" ? daemon.publish : daemon.store)(
-        worker.threadId,
-        active,
-        turn("t2", "inProgress")
-      )
+      resume = daemon[change](worker.threadId, now, turn("t2", now === active ? "inProgress" : "completed"))
       yield* daemon.publish(worker.threadId, idle, turn("t1", "completed"))
       yield* settle
       assert.deepEqual(notifications(), [])

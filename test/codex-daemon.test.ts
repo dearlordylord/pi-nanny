@@ -23,7 +23,7 @@ effectTest(
     const connection = yield* open(daemon.thread)
     assert.deepEqual(yield* connection.snapshot, {
       status: { type: "idle" },
-      turn: { id: "t1", status: "completed", completedAt: 7, error: null }
+      turn: { id: "t1", status: "completed", startedAt: 6, completedAt: 7, error: null }
     })
     assert.deepEqual(
       daemon.received.map(({ method }) => method),
