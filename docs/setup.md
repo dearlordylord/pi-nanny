@@ -47,7 +47,7 @@ nanny serve 7391
 
 It listens on `127.0.0.1`. Clients use `NANNY_URL`, which defaults to `http://127.0.0.1:7391`. `nanny doctor` shows the endpoint, version, instance, registrations and Rex access without changing anything. If the endpoint answers with an incompatible controller, `nanny supervise` reports it and does not start a second one.
 
-Registrations and attachments are held in memory, so a stopped controller reports nothing. After a restart, repeat `nanny supervise` [without `--start`](supervise.md#recover), or register and attach hook-based agents again.
+Registrations and attachments are held in memory, so a stopped controller reports nothing. `nanny guard` starts it again and restores its pair. Without a guard, repeat `nanny supervise` [without `--start`](supervise.md#recover), or register and attach hook-based agents again.
 
 To see where time goes, set `NANNY_TRACE` to a file path before starting `nanny`. Each finished operation adds one JSON line with its name, start, duration and success, without any message text.
 

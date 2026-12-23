@@ -26,6 +26,8 @@ They use a private Rex server, scripted agents, disposable containers and an iso
 
 Each lab probe prints the duration of every check and a summary of where the time went, and writes the spans to `trace.jsonl` in its directory, which `NANNY_PROBE_KEEP=1` keeps. A probe that fails also prints the controller's state. [`NANNY_TRACE`](docs/setup.md#controller) writes the same spans for any `nanny` process.
 
+Two complementary checks cover real agents. The Docker workflow (registration, terminal input, stops and continuation) is qualified with the real Codex CLI and a local model fixture. A reviewer's own decisions are qualified with signed-in models on the host. A model call from inside a disposable container is outside required acceptance, because the container has no sign-in of its own. Never copy credentials into it. The combined case is untested, which says nothing against Docker workers that are signed in.
+
 Two probes run a real agent and are started by hand:
 
 - `node research/probes/real-codex.mjs` drives the real Codex TUI in a container against a local model fixture. It needs no account.

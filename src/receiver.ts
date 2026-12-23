@@ -1,8 +1,8 @@
 import { Data, Effect } from "effect"
 export type Kind = "codex" | "claude"
-// The number of background agents replaces the hint, and a wide pane adds the effort level on the right.
+// Beside the mode, Claude Code shows hints or what runs in the background. A wide pane adds the effort level.
 const manualFooter =
-  /^⏸ manual mode on · \? for shortcuts(?: · ← (?:for agents|\d+ agents?))?(?:\s{2,}\S+ \w+ · \/effort)?$/u
+  /^⏸ manual mode on(?: · (?:\? for shortcuts|\d+ shells?|← (?:for agents|\d+ agents?)|↓ to manage))+(?:\s{2,}\S+ \w+ · \/effort)?$/u
 function knownFooter(line: string, kind: Kind): boolean {
   return kind === "codex"
     ? line.includes(" · ") || line.startsWith("← for agents")

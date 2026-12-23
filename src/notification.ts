@@ -38,6 +38,8 @@ export function notification(notice: Notice): string {
   const { outcome, replaced, worker } = notice
   if (outcome === "blocked")
     return `[nanny ${worker}] The worker has waited for a minute for an approval, a login or an answer. That belongs to the user, so do not answer it. Look at it with nanny capture ${worker}, then report the pane, the exact prompt and what would unblock it. Stay attached: after somebody answers, the next stop will reach you.`
+  if (outcome === "background")
+    return `[nanny ${worker}] Turn ended five minutes ago, but a background command of the worker still runs. If the worker rightly waits for that command, end your turn: its next stop will reach you. Otherwise: ${reviewSteps(notice)}`
   if (!isEnding(outcome)) return `[nanny ${worker}] Turn ended (${outcome}). ${reviewSteps(notice)}`
   const news = `[nanny ${worker}] ${endedMessage(outcome)}.`
   if (replaced === true)

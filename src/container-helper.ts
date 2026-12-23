@@ -58,16 +58,30 @@ export const processExists = (pid: number) =>
 // A zombie has exited and waits only for its parent to collect it.
 export const processGone = Effect.fn("processGone")(function* (pid: number) {
   if (!(yield* processExists(pid))) return true
-  const stat = yield* Effect.try({
-    try: () => readFileSync(`/proc/${pid}/stat`, "utf8"),
+  return ["Z", "X"].includes((yield* processStat(pid))[0] ?? "")
+})
+// Everybody may read this file, also for a process whose executable and terminal are hidden from the caller.
+const processStat = (pid: number) =>
+  Effect.try({
+    try: () => {
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8")
+      return stat
+        .slice(stat.lastIndexOf(")") + 1)
+        .trim()
+        .split(/\s+/u)
+    },
     catch: (cause) => new HelperError({ message: "Process inspection failed", cause })
   })
-  return /^ [ZX]/u.test(stat.slice(stat.lastIndexOf(")") + 1))
-})
+const startField = 19
+export const processStart = (pid: number) => Effect.map(processStat(pid), (fields) => fields[startField])
 export function printProcess(pid: number) {
   return Effect.gen(function* () {
-    const gone = yield* processGone(pid)
-    process.stdout.write(JSON.stringify(gone ? { protocol: 1, alive: false } : yield* processSnapshot(String(pid))))
+    const answer = (yield* processGone(pid))
+      ? { protocol: 1, alive: false }
+      : yield* processSnapshot(String(pid)).pipe(
+          Effect.catch(() => Effect.map(processStart(pid), (start) => ({ protocol: 1, alive: true, start })))
+        )
+    process.stdout.write(JSON.stringify(answer))
   })
 }
 // Without a nonce the marker is cleared.

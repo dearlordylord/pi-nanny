@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import type { Duration } from "effect"
 import { Data, Effect, Option, Ref, Schedule } from "effect"
 import { makeController } from "./controller.js"
 import type { SourceEvent } from "./controller.js"
@@ -7,8 +8,17 @@ import { isTerminal } from "./model.js"
 import type { Ending, Outcome, Participant, RegisteredInstance, SourceState, VerifiedProcessIdentity } from "./model.js"
 import { Observation, recovery } from "./observation.js"
 import type { Activity, ObservationEvent } from "./observation.js"
-import { stopped } from "./runtime.js"
-import { missedTurn, reported, sameActivity, sameStop, startedTurn, stopOutcome } from "./stops.js"
+import { atPrompt, stopped } from "./runtime.js"
+import {
+  handledStop,
+  missedTurn,
+  outcomeOf,
+  reported,
+  sameActivity,
+  sameStop,
+  startedTurn,
+  stopOutcome
+} from "./stops.js"
 import type { WaitingEvent } from "./stops.js"
 export class ServiceError extends Data.TaggedError("ServiceError")<{ readonly message: string }> {}
 interface Listener {
@@ -21,7 +31,12 @@ interface Listener {
   // Counts events, so that retries of an older one stop.
   readonly events: number
 }
-const blockedPatience = "60 seconds"
+// A worker that moves on within this time is not reported. A user at the desk answers a prompt sooner, and many
+// background commands are tests or builds whose end wakes the worker.
+const patience = new Map<Outcome, Duration.Input>([
+  ["blocked", "1 minute"],
+  ["background", "5 minutes"]
+])
 const turnPatience = "10 seconds"
 const turnPause = "500 millis"
 const endingPause = "10 seconds"
@@ -109,7 +124,7 @@ export const makeService = Effect.gen(function* () {
     Effect.gen(function* () {
       const { activity } = event
       const { id } = entry.instance
-      if (stopped.includes(activity.state)) yield* controller.receiverReady(id)
+      if (atPrompt.includes(activity.state)) yield* controller.receiverReady(id)
       if (row.storing !== 0 || activity.updated_at <= row.floor) return
       const { candidate } = yield* controller.status(id)
       const missed = missedTurn(row, event)
@@ -117,8 +132,8 @@ export const makeService = Effect.gen(function* () {
       const outcome = stopOutcome(entry.instance, row.active || missed, activity, reported(candidate))
       if (outcome === undefined) return
       const before = yield* controller.status(id)
-      // A user at the desk answers a prompt sooner than this. Then the worker has moved on and nothing is reported.
-      if (outcome === "blocked") yield* Effect.sleep(blockedPatience)
+      const pause = patience.get(outcome)
+      if (pause !== undefined) yield* Effect.sleep(pause)
       yield* confirmStop(entry, activity, before, outcome)
     })
   const launch = (effect: Effect.Effect<void, unknown>) => {
@@ -199,7 +214,7 @@ export const makeService = Effect.gen(function* () {
   const refresh = (entry: Listener) =>
     Effect.gen(function* () {
       const activity = yield* observation.activity(entry.instance)
-      if (activity !== undefined && stopped.includes(activity.state))
+      if (activity !== undefined && atPrompt.includes(activity.state))
         yield* Effect.forkIn(follow(entry, { type: "waiting", activity }), scope)
     })
   const event = (id: string, input: SourceEvent, origin?: VerifiedProcessIdentity) =>
@@ -261,6 +276,29 @@ export const makeService = Effect.gen(function* () {
       const ran = (yield* controller.status(instance.id)).activity > activity
       if (Option.isNone(now) || !startedTurn(before, now.value, ran)) return yield* fail("No turn yet")
     }).pipe(Effect.retry(Schedule.spaced(turnPause)), Effect.timeoutOption(turnPatience), Effect.map(Option.isSome))
+  // Unlike status, this checks no process, so it can be asked often.
+  const pairing = (id: string) =>
+    Effect.gen(function* () {
+      const state = yield* controller.status(id)
+      const row = yield* get(id)
+      const handled = handledStop(state) && row !== undefined && row.floor !== "" ? { handled: row.floor } : {}
+      const { binding, ended, instance } = state
+      return { instance, target: binding?.target, goal: binding?.goal, ended, ...handled }
+    })
+  // After a restart the event stream starts empty. Reports the stop that the worker is in, if it is a newer one.
+  const announce = (id: string, after: string | undefined) =>
+    Effect.gen(function* () {
+      const entry = yield* get(id)
+      if (entry === undefined) return yield* fail("Unknown registration")
+      const activity = yield* observation.activity(entry.instance)
+      if (activity === undefined || activity.state === "working") return yield* observe(entry, { type: "working" })
+      if (after !== undefined && activity.updated_at <= after)
+        return yield* update(entry, (row) => ({ ...row, floor: activity.updated_at }))
+      yield* observe(entry, { type: "working" })
+      // The outcome of a hook is lost with the controller that received it.
+      const event: WaitingEvent = { type: "waiting", activity: { outcome: outcomeOf(activity.state), ...activity } }
+      yield* Effect.forkIn(follow(entry, event), scope)
+    })
   const capture = (id: string) =>
     Effect.gen(function* () {
       const { instance } = yield* controller.live(id)
@@ -306,6 +344,8 @@ export const makeService = Effect.gen(function* () {
     close,
     event,
     capture,
+    pairing,
+    announce,
     continue: (
       id: string,
       reviewer: string,
@@ -370,7 +410,7 @@ export interface Phase {
   readonly review?: string
 }
 function workerPhase(state: string | undefined, { continuation }: SourceState): Phase {
-  if (state === "working") return { phase: "working" }
+  if (state === "working" || state === "background") return { phase: "working" }
   if (continuation !== undefined)
     return { phase: "awaiting-activity", message: `Input was ${continuation._tag}; the worker has not started a turn` }
   if (state !== undefined && stopped.includes(state)) return { phase: "review-required" }

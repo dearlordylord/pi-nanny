@@ -6,7 +6,7 @@ import type { Participant, RegisteredInstance } from "./model.js"
 import { bracketedPaste, composerHolds, emptyComposer } from "./receiver.js"
 import { Rex } from "./rex.js"
 import type { RexApi } from "./rex.js"
-import { statusRecords, stopped } from "./runtime.js"
+import { atPrompt, statusRecords } from "./runtime.js"
 class RouteError extends Data.TaggedError("RouteError")<{ readonly message: string }> {}
 const Receipt = Schema.Struct({ bytes_written: Schema.Number })
 const terminal = <A, E>(
@@ -22,7 +22,7 @@ const terminal = <A, E>(
 const idleScreen = Effect.fn("idleScreen")(function* (instance: RegisteredInstance, rex: RexApi) {
   if (instance.kind === "pi") return yield* new RouteError({ message: "Pi is not a receiver" })
   const records = yield* statusRecords(instance, rex)
-  if (records.length !== 1 || !stopped.includes(records[0]?.state ?? ""))
+  if (records.length !== 1 || !atPrompt.includes(records[0]?.state ?? ""))
     return yield* new RouteError({ message: "Receiver is busy or has no qualified root status" })
   return { screen: yield* rex.request(instance.address, { type: "capture" }), kind: instance.kind }
 })

@@ -60,8 +60,9 @@ const Request = Schema.Union([
     goal: Schema.optional(Goal),
     registration: Schema.optional(Schema.String)
   }),
+  Schema.Struct({ op: Schema.Literal("announce"), id: InstanceId, after: Schema.optional(Schema.String) }),
   Schema.Struct({
-    op: Schema.Literals(["detach", "status", "capture"]),
+    op: Schema.Literals(["detach", "status", "capture", "pairing"]),
     id: InstanceId,
     registration: Schema.optional(Schema.String)
   })
@@ -119,7 +120,10 @@ function validateRegistration(service: Service, request: Request) {
       return yield* Effect.fail(new HttpError({ message: "Stale controller registration" }))
   })
 }
-type CoreRequest = Exclude<Request, { readonly op: "review" | "continue" | "assign" | "enroll" | "reconcile" }>
+type CoreRequest = Exclude<
+  Request,
+  { readonly op: "review" | "continue" | "assign" | "enroll" | "reconcile" | "pairing" | "announce" }
+>
 const goalOf = (service: Service, id: string) =>
   Effect.flatMap(service.controller.status(id), ({ binding }) =>
     binding?.goal === undefined ? Effect.succeed(undefined) : describeGoal(binding.goal)
@@ -185,6 +189,9 @@ function dispatchCore(service: Service, request: CoreRequest, instanceId: string
 }
 function dispatch(service: Service, request: Request, instanceId: string) {
   return Effect.gen(function* () {
+    if (request.op === "pairing") return yield* service.pairing(request.id)
+    if (request.op === "announce")
+      return yield* Effect.as(service.announce(request.id, request.after), { stored: true })
     if (request.op === "reconcile") return yield* service.reconcile(request.id)
     if (request.op === "enroll") return yield* enroll(service, request.instance)
     if (request.op === "review")

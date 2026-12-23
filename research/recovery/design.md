@@ -14,7 +14,7 @@ A detach is recorded before the binding is removed, so it holds even if the cont
 
 | Trace | Outcome | Input sent |
 | --- | --- | --- |
-| Controller restart, same participants | Verified again and rebound; a missed stop is offered for review | None |
+| Controller restart, same participants | Verified again and rebound; a missed stop is offered for review, or announced when `nanny guard` restored the pair | Notification only |
 | Reviewer process replaced | Explicit rebind required | None |
 | Worker conversation resumed under the ID on record | Same record, new registration | None if the goal was assigned |
 | Detached, then setup repeated | Explicit rebind required | None |

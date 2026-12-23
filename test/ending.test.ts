@@ -194,6 +194,13 @@ const dockerCases: readonly DockerCase[] = [
   },
   same("the process is gone", answer({ protocol: 1, alive: false }), "exited"),
   same("the process number was reused", answer({ ...live, start: "4712" }), "exited"),
+  same("a hidden process reuses the number", answer({ protocol: 1, alive: true, start: "4712" }), "exited"),
+  {
+    name: "the process is hidden from the helper",
+    reply: answer({ protocol: 1, alive: true, start }),
+    attached: "running",
+    detached: "disconnected"
+  },
   same("the container stopped", refusal(`${daemon} container ${containerId} is not running`), "exited"),
   {
     name: "the daemon does not know the container",

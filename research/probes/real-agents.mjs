@@ -61,6 +61,17 @@ const state = (id) => {
   const answer = run(nanny, ["status", id])
   return answer.status === 0 ? JSON.parse(answer.stdout).result : undefined
 }
+// Hooks of a trial live in its own settings. They keep a log of what the agent sent and how the hook ended.
+const hookEvents = ["SessionStart", "UserPromptSubmit", "Stop"]
+const hooksFor = (role) => {
+  const [config, log] = [join(evidence, `${role}-hook.json`), join(evidence, `${role}-hook.log`)]
+  const command = `tee -a '${log}' | nanny runtime-hook '${config}' >> '${log}' 2>&1; echo " exit $?" >> '${log}'`
+  return scenario.hooks === true
+    ? { hooks: Object.fromEntries(hookEvents.map((name) => [name, [{ hooks: [{ type: "command", command }] }]])) }
+    : {}
+}
+const describeHook = (role, kind, { block }) =>
+  save(`${role}-hook.json`, JSON.stringify({ id: `${role}-by-hook`, kind, address: { server: env.REX_SERVER, sessionId: block, blockId: block } }))
 const place = (name, text) => writeFileSync(join(workspace, name), text)
 const prepare = () => {
   mkdirSync(join(workspace, "robonanny"), { recursive: true })
@@ -68,8 +79,8 @@ const prepare = () => {
   for (const name of scenario.documents) cpSync(join(repository, name), join(workspace, "robonanny", name), { recursive: true })
   for (const [name, text] of Object.entries(scenario.files ?? {})) place(join("project", name), text)
   place("goal.md", scenario.goal)
-  save("reviewer-settings.json", JSON.stringify({ permissions: { allow: scenario.allow } }))
-  save("worker-settings.json", JSON.stringify({ permissions: { allow: scenario.workerAllow ?? [] } }))
+  save("reviewer-settings.json", JSON.stringify({ permissions: { allow: scenario.allow }, ...hooksFor("reviewer") }))
+  save("worker-settings.json", JSON.stringify({ permissions: { allow: scenario.workerAllow ?? [] }, ...hooksFor("worker") }))
 }
 const within = (directory, command) => ["sh", "-c", 'cd "$1" && shift && exec "$@"', "sh", directory, ...command]
 const launchWorker = () =>
@@ -98,6 +109,8 @@ const interventions = {
     for (const { window } of [reviewer, worker]) rex("window", "move", window, "--to", "elsewhere")
   },
   "occupy reviewer": ({ reviewer }) => ask(reviewer, "claude", scenario.errand),
+  "compact reviewer": ({ reviewer }) => ask(reviewer, "claude", "/compact"),
+  "compact worker": ({ worker }) => ask(worker, "claude", "/compact"),
   "restart controller": () => process.kill(Number(controllerPid()), "SIGKILL"),
   "ask reviewer again": ({ reviewer }) => ask(reviewer, "claude", scenario.again)
 }
@@ -105,16 +118,17 @@ const pollPause = 3000
 const calm = 45000
 const registrations = () => JSON.parse(run(nanny, ["doctor"]).stdout || '{"registrations":[]}').registrations
 const summarize = ({ activity, binding, continuation, deferred, ended, result } = {}) => ({ activity, bound: binding?.target.id, continuation, deferred, ended, result })
-const intervene = (panes, pending, id) => {
+const intervene = (panes, pending, id, now) => {
   const [next] = pending
   if (next === undefined || performance.now() < next.due) return
+  if (next.when === "deferred" && now?.deferred === undefined) return
   pending.shift()
   note("intervention", next.action)
   interventions[next.action]({ ...panes, id })
 }
 const finished = (now) =>
   now !== undefined && ((now.binding === undefined && now.activity > 0) || (now.ended !== undefined && now.result._tag === "HandedOff"))
-const planned = () => (scenario.interventions ?? []).map(({ action, after }) => ({ action, due: performance.now() + after }))
+const planned = () => (scenario.interventions ?? []).map(({ action, after = 0, when }) => ({ action, when, due: performance.now() + after }))
 const observe = (panes, seen) => {
   seen.id ??= registrations().find((id) => state(id)?.binding !== undefined)
   if (seen.id === undefined) return record(panes)
@@ -123,7 +137,7 @@ const observe = (panes, seen) => {
   const summary = JSON.stringify(summarize(now))
   if (summary !== seen.last) note("state", { id: seen.id, ...JSON.parse(summary) })
   seen.last = summary
-  intervene(panes, seen.pending, seen.id)
+  intervene(panes, seen.pending, seen.id, now)
   record(panes)
   return finished(now) && seen.pending.length === 0
 }
@@ -167,6 +181,8 @@ runLab(() => {
   const reviewer = launchReviewer()
   ready(reviewer, "claude")
   const panes = { reviewer, worker }
+  describeHook("worker", scenario.worker, worker)
+  describeHook("reviewer", "claude", reviewer)
   ask(worker, scenario.worker, scenario.firstTurn)
   note("worker asked", scenario.firstTurn)
   sleep(scenario.head)

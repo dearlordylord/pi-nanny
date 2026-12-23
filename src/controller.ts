@@ -28,7 +28,7 @@ import type { Model } from "./controller-state.js"
 import type { DeliveryError, WithheldError } from "./delivery.js"
 import { explain } from "./explain.js"
 import { acceptsInput } from "./model.js"
-import { failure, handoff, nextLeftover } from "./handoff.js"
+import { failure, freePrompt, handoff, nextLeftover } from "./handoff.js"
 import type { HandoffServices } from "./handoff.js"
 import type { Goal } from "./goal.js"
 import { endedMessage, notification } from "./notification.js"
@@ -180,6 +180,19 @@ export const makeController = (services: HandoffServices, epoch = "fixture") =>
           )
         })
       )
+    const noticeText = (
+      { instance, registration }: SourceState,
+      { goal }: Binding,
+      { outcome }: Candidate,
+      id: string
+    ) =>
+      notification({
+        worker: instance.id,
+        outcome,
+        goal: goal?.path,
+        continues: acceptsInput(instance),
+        replaced: id === registration
+      })
     const deliver = (id: string, expected: Candidate) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
@@ -206,13 +219,7 @@ export const makeController = (services: HandoffServices, epoch = "fixture") =>
                 sources: { ...m.sources, [keyOf(m, registration) ?? id]: attempted(s, claim, result) }
               }
             })
-          const text = notification({
-            worker: state.instance.id,
-            outcome: candidate.outcome,
-            goal: binding.goal?.path,
-            continues: acceptsInput(state.instance),
-            replaced: id === registration
-          })
+          const text = noticeText(state, binding, candidate, id)
           const sent = Effect.andThen(
             handoff(services, claim, { text, confirm: requireCurrent, started: Ref.set(write, true) }),
             record({ _tag: "HandedOff", outcome: candidate.outcome })
@@ -233,11 +240,11 @@ export const makeController = (services: HandoffServices, epoch = "fixture") =>
         })
       )
     // Leftover text looks like a draft, but an attempt can submit it.
-    const worthAttempt = ({ ended: over, instance }: SourceState, { target }: Binding) =>
+    const worthAttempt = ({ ended: over, instance }: SourceState, { target }: Binding, text: string) =>
       Effect.gen(function* () {
         const { leftovers } = yield* Ref.get(ref)
         if (lookup(leftovers, delivery.route(target) ?? "") !== undefined) return
-        yield* delivery.check(target)
+        yield* freePrompt(delivery, target, text)
         if (over === undefined) yield* observation.verify(instance)
       })
     // Only a notification refused before any terminal write is deferred. An uncertain write never is.
@@ -247,7 +254,7 @@ export const makeController = (services: HandoffServices, epoch = "fixture") =>
         const state = yield* pending
         if (state?.deferred === undefined || state.binding === undefined) return false
         const { binding, deferred } = state
-        const ready = yield* Effect.exit(worthAttempt(state, binding))
+        const ready = yield* Effect.exit(worthAttempt(state, binding, noticeText(state, binding, deferred, id)))
         if (ready._tag === "Success") {
           yield* update(id, (now) =>
             now.deferred === deferred ? { ...now, candidate: deferred, deferred: undefined } : now

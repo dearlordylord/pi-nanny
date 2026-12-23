@@ -62,7 +62,8 @@ export const Attribution = Schema.Struct({
 })
 export type Attribution = typeof Attribution.Type
 // A blocked turn has not ended: it waits for an approval, a login or an answer.
-export type Outcome = "completed" | "failed" | "interrupted" | "unknown" | "blocked"
+// A turn in the background has ended, but a command that it started still runs.
+export type Outcome = "completed" | "failed" | "interrupted" | "unknown" | "blocked" | "background"
 // How supervision of a worker ends for good. A disconnected worker lost its terminal, but its process still runs.
 // A replaced worker lost its registration to another process or conversation, whatever became of itself.
 export type Ending = "exited" | "disconnected" | "replaced"

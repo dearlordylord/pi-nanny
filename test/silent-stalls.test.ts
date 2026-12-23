@@ -16,10 +16,10 @@ const lab = (ending: () => Effect.Effect<Ending | undefined, IdentityError> = ()
     const rex = rexFixture({ ending })
     const service = yield* rex.service
     const clock = { value: 0 }
-    const emit = (instance: RegisteredInstance, state: string) => {
+    const emit = (instance: RegisteredInstance, state: string, msg?: string) => {
       const { blockId } = instance.address
       const app = instance.kind === "claude" ? "claude-code" : "codex"
-      const record = { state, updated_at: String(++clock.value).padStart(4, "0"), app, owner: { pid: 1 } }
+      const record = { state, updated_at: String(++clock.value).padStart(4, "0"), app, msg, owner: { pid: 1 } }
       rex.statuses.set(blockId, [record])
       const payload = { block_id: blockId, name: "program_status_changed", payload: { id: "", record } }
       for (const watcher of rex.watchers.filter((row) => row.address.blockId === blockId && !row.closed))
@@ -81,6 +81,54 @@ virtualTest(
     yield* service.controller.detach("worker")
     yield* Effect.sleep("5 minutes")
     assert.equal(notices().length, 0)
+  }),
+  "100 millis"
+)
+const shell = "1 shell still running"
+virtualTest(
+  "a turn that leaves a command running is reported once after five minutes",
+  Effect.gen(function* () {
+    const { emit, notices, service } = yield* lab()
+    emit(worker, "working")
+    emit(worker, "working", shell)
+    yield* Effect.sleep("4 minutes")
+    assert.equal(notices().length, 0)
+    assert.equal((yield* service.reconcile("worker")).phase, "working")
+    yield* Effect.sleep("10 minutes")
+    assert.equal(notices().length, 1)
+    assert.match(notices()[0] ?? "", /background command of the worker still runs/u)
+    yield* service.controller.review("worker")
+  }),
+  "100 millis"
+)
+virtualTest(
+  "a background command that ends in time leads to the ordinary notice only",
+  Effect.gen(function* () {
+    const { emit, notices } = yield* lab()
+    emit(worker, "working")
+    emit(worker, "working", shell)
+    yield* Effect.sleep("4 minutes")
+    emit(worker, "working")
+    yield* Effect.sleep("1 second")
+    emit(worker, "done")
+    yield* Effect.sleep("10 minutes")
+    assert.equal(notices().length, 1)
+    assert.match(notices()[0] ?? "", /Turn ended \(unknown\)/u)
+  }),
+  "100 millis"
+)
+virtualTest(
+  "a reviewer whose background command runs still receives a stop",
+  Effect.gen(function* () {
+    const { emit, notices } = yield* lab()
+    emit(reviewer, "working")
+    emit(worker, "working")
+    emit(worker, "done")
+    yield* Effect.sleep("5 seconds")
+    assert.equal(notices().length, 0)
+    emit(reviewer, "working", shell)
+    yield* Effect.sleep("5 seconds")
+    assert.equal(notices().length, 1)
   }),
   "100 millis"
 )

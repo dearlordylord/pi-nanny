@@ -4,7 +4,7 @@ Machine: macOS ARM64, Rex 1.0.1, Codex CLI 0.179.0, Docker, Bun 1.3.14. The prob
 
 | Command | Result | Establishes |
 | --- | --- | --- |
-| `pnpm check` | Passed, 258 tests | Types, lint, restrictions, complexity, cycles, duplication, behavior |
+| `pnpm check` | Passed, 269 tests | Types, lint, restrictions, complexity, cycles, duplication, behavior |
 | `pnpm build`, `pnpm package`, `pnpm package:verify` | Passed | Node build; macOS ARM64 and Linux ARM64 executables with verified digests |
 | `pnpm probe:lifecycle` | Passed | Pi 0.85.1 extension events |
 | `pnpm probe:docker` | 16 of 16 in 2 of 3 runs; the third met a Docker virtual machine too slow for its 15-second limit | One command from a host reviewer to a direct Codex pane in Docker, review, continuation, drafts, moved panes, controller restart, completion, npm Claude Code, repeated `SessionStart` before a stop, after it and after detach |
@@ -30,6 +30,10 @@ On a saturated Docker virtual machine, `docker exec CONTAINER true` alone took u
 
 `research/probes/real-codex.mjs` runs Codex CLI 0.179.0 in a container, directly and from a shell: 19 of 19. It covers the first assignment, a draft, one continuation, detach and a process killed in the middle of a turn. A folder that needs trust is reported as a prompt for the user.
 
+## A controller that is killed
+
+[guard.test.ts](../../test/guard.test.ts) kills the controller in memory and replaces it: a missed stop is announced once, a stop that the reviewer already has is not repeated after three crashes, text left without Enter is submitted and not pasted again, and a detached worker is not revived. `probe:native` repeats the crash with the real executable.
+
 ## Live trials with real agents
 
 Signed-in Claude Code 2.1.357 (Sonnet 5.6) reviewers received only the guide, a goal file and one request. Workspace, Rex server, controller and conversations were private. [real-agents.mjs](../probes/real-agents.mjs) runs the cases in [live-cases.json](../evals/live-cases.json).
@@ -40,13 +44,14 @@ Signed-in Claude Code 2.1.357 (Sonnet 5.6) reviewers received only the guide, a 
 | The same through the skill | Claude Code | Same |
 | Goal already met | Claude Code | Checked and detached. Nothing sent |
 | Both panes moved, reviewer busy at the stop | Claude Code | The stop waited and arrived once. One continuation, detached |
-| Controller killed, user asks for a check | Claude Code | Paired again, one continuation, detached |
+| Controller killed, nobody asks | Claude Code | The reviewer's guard started a new controller. The next stop arrived once. One continuation, detached |
+| `/compact` in the reviewer, then in the worker while its stop waited | Claude Code | Real repeated `SessionStart` from both. The pair and the stop survived, one notice for each stop, goal recovered after the compaction |
 | Setup agent hands over | Claude Code | The other agent was attached and finished the work |
 | Worker killed in the middle of a turn | Claude Code | One notice within 10 seconds. Reported as a blocker, no success claimed |
 | Worker waits for permission | Claude Code | One notice after a minute. The exact prompt was reported and not answered |
 | Unsent draft in the worker | Codex 0.179.0, host | Refused twice, reported as a blocker, draft untouched |
 
-No reviewer wrote a helper script, read RoboNanny's source or received further instructions, apart from the one question in the controller case. An uncertain write is covered by simulation only.
+No reviewer wrote a helper script, read RoboNanny's source or received further instructions. An uncertain write is covered by simulation only.
 
 ## Repeated registration
 
@@ -56,14 +61,17 @@ No reviewer wrote a helper script, read RoboNanny's source or received further i
 
 [service-independence.test.ts](../../test/service-independence.test.ts) runs the controller with substitutes for both services, Rex delivery with a substitute observer, and Rex observation with a substitute delivery. [thread-observation.test.ts](../../test/thread-observation.test.ts) shows that an observed worker cannot receive input.
 
+## Outside required acceptance
+
+A model call from inside a disposable container. The test environment has no sign-in for it. The two halves are qualified separately: the real Codex CLI in Docker with a local model fixture, and signed-in agents on the host. Their combination is untested, not unsupported.
+
 ## Not established
 
-- A direct Codex worker in Docker with a real model. Its container would need a sign-in of its own.
 - Codex as the real reviewer.
 - The managed Codex daemon's update and restart cycle, and user-input waits against a real App Server.
 - Continuation of a Pi worker.
 - A Docker worker on a Linux controller host, and any x86-64 machine.
-- The cause of the reported missing registration with Claude Code 2.1.322, and the event that triggers a repeated registration.
-- A notice when the controller itself stops.
+- The cause of the reported missing registration with Claude Code 2.1.322. Context compaction is one trigger of a repeated registration. Whether it caused the reported one is unknown.
+- Recovery of a killed controller when no `nanny guard` runs. Codex as the reviewer has not been seen to keep one running.
 - Approval waits of a thread that is only observed.
 - A conversation change before the first `SessionStart` of a worker that was enrolled without a conversation ID.

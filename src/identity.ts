@@ -1,4 +1,4 @@
-import { processExists, processGone, processSnapshot } from "./container-helper.js"
+import { processExists, processGone, processSnapshot, processStart } from "./container-helper.js"
 import { randomBytes } from "node:crypto"
 import { Config, Context, Data, Effect, Layer, Schema } from "effect"
 import type { Ending, RegisteredInstance, VerifiedProcessIdentity } from "./model.js"
@@ -17,6 +17,8 @@ const Runtime = Schema.Struct({
   tty: Schema.String,
   args: Schema.String
 })
+// The start time still tells a hidden process from the worker whose number it reuses.
+const Hidden = Schema.Struct({ protocol: Schema.Literal(1), alive: Schema.Literal(true), start: Schema.String })
 const Exited = Schema.Struct({ protocol: Schema.Literal(1), alive: Schema.Literal(false) })
 const Status = Schema.Struct({
   records: Schema.Array(Schema.Struct({ id: Schema.optional(Schema.String), msg: Schema.optional(Schema.String) }))
@@ -35,7 +37,10 @@ export const helperPath = Config.String("NANNY_CONTAINER_EXECUTABLE").pipe(
 )
 const containerProcess = Effect.fn("containerProcess")(function* (containerId: string, pid: number) {
   const inspect = ["exec", containerId, yield* helperPath, "container-helper", "inspect", String(pid)]
-  return yield* decodeOutput("the container helper", Schema.Union([Runtime, Exited]))(yield* command("docker", inspect))
+  return yield* decodeOutput(
+    "the container helper",
+    Schema.Union([Runtime, Hidden, Exited])
+  )(yield* command("docker", inspect))
 })
 const dockerRuntime = Effect.fn("dockerRuntime")(function* (identity: VerifiedProcessIdentity) {
   if (identity._tag !== "Docker")
@@ -46,6 +51,7 @@ const dockerRuntime = Effect.fn("dockerRuntime")(function* (identity: VerifiedPr
     return yield* Effect.fail(new IdentityFailure({ message: "Container changed" }))
   const current = yield* containerProcess(identity.containerId, identity.pid)
   if (!current.alive) return yield* new IdentityFailure({ message: "Process exited" })
+  if (!("executable" in current)) return yield* new IdentityFailure({ message: "Process cannot be inspected" })
   return current
 })
 export const processField = (pid: number, name: string) =>
@@ -83,8 +89,7 @@ const otherStart = (actual: string | undefined, expected: string | undefined) =>
   expected !== undefined && actual !== expected
 const nativeExited = Effect.fn("nativeExited")(function* (pid: number, start: string | undefined) {
   if (!(yield* processExists(pid))) return true
-  if (process.platform === "linux")
-    return (yield* processGone(pid)) || otherStart((yield* processSnapshot(String(pid))).start, start)
+  if (process.platform === "linux") return (yield* processGone(pid)) || otherStart(yield* processStart(pid), start)
   const state = yield* processField(pid, "stat")
   // Another start time means that the kernel gave the number to a new process.
   return state.startsWith("Z") || otherStart(yield* processField(pid, "lstart"), start)
@@ -183,9 +188,7 @@ const withOwnerStart = Effect.fn("withOwnerStart")(function* (instance: Register
   if (identity._tag !== "Docker" || identity.ownerPid === undefined) return instance
   const { ownerPid } = identity
   const ownerStart =
-    process.platform === "linux"
-      ? (yield* processSnapshot(String(ownerPid))).start
-      : yield* processField(ownerPid, "lstart")
+    process.platform === "linux" ? yield* processStart(ownerPid) : yield* processField(ownerPid, "lstart")
   return { ...instance, identity: { ...identity, ownerStart } }
 })
 function qualifiedClaude(executable: string): boolean {

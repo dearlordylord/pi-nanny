@@ -48,11 +48,13 @@ effectTest(
       "? for shortcuts",
       "? for shortcuts · ← for agents",
       "? for shortcuts · ← 1 agent",
+      "1 shell · ← 1 agent · ↓ to manage",
       "? for shortcuts · ← 12 agents          ◐ medium · /effort"
     ]) {
       assert.ok(emptyComposer(screen("", footer), "claude"), footer)
       assert.equal(emptyComposer(screen("human draft", footer), "claude"), false, footer)
     }
+    assert.equal(emptyComposer(screen("", "esc to interrupt · ← 1 agent"), "claude"), false)
     assert.equal(emptyComposer(screen("", "Do you want to proceed?"), "claude"), false)
   })
 )

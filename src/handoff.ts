@@ -3,7 +3,7 @@ import type { Claim } from "./controller-state.js"
 import { WithheldError } from "./delivery.js"
 import type { DeliveryApi, Submission } from "./delivery.js"
 import { explain } from "./explain.js"
-import type { DeliveryResult } from "./model.js"
+import type { DeliveryResult, Participant } from "./model.js"
 import type { ObservationApi } from "./observation.js"
 // An older notification held the prompt. It was submitted, and the current one follows.
 class PrecededError extends Data.TaggedError("PrecededError")<{ readonly message: string }> {}
@@ -20,6 +20,18 @@ const holdsLeftover = Effect.fn("holdsLeftover")(function* (delivery: DeliveryAp
   if (leftover.registration !== state.registration || leftover.activity !== state.activity) return false
   return yield* new GoneError({ message: "The pasted notification was submitted or deleted by someone else" })
 })
+// Fails unless the prompt can take the text. True means that it holds exactly this text already: a controller that
+// died between the paste and Enter leaves it there, and no later one knows about it.
+export const freePrompt = (delivery: DeliveryApi, target: Participant, text: string) =>
+  delivery.check(target).pipe(
+    Effect.as(false),
+    Effect.catch((error) =>
+      delivery.holds(target, text).pipe(
+        Effect.mapError(() => error),
+        Effect.flatMap((held) => (held ? Effect.succeed(true) : Effect.fail(error)))
+      )
+    )
+  )
 // Submits an older notification that occupies the prompt. Its Enter is sent at most once.
 const clearPrompt = Effect.fn("clearPrompt")(function* <E>(
   delivery: DeliveryApi,
@@ -42,7 +54,7 @@ export const handoff = <E>({ delivery, observation }: HandoffServices, claim: Cl
     const verified = ended === undefined ? observation.verify(instance) : Effect.void
     yield* verified
     if (!(yield* holdsLeftover(delivery, claim))) {
-      yield* delivery.check(target)
+      if (yield* freePrompt(delivery, target, submission.text)) return yield* delivery.finish(target, submission)
       yield* verified
       return yield* delivery.submit(target, submission)
     }

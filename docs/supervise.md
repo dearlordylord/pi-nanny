@@ -18,15 +18,18 @@ Run every `nanny` command from your own shell tool. RoboNanny identifies you by 
 ## Set up
 
 1. Use the goal file the user named, unchanged. If the user stated the goal in words, save those words to a file and add no criteria. Keep the file in place until supervision ends.
-2. Run this, with `--start` only if the user asked you to start idle work:
+2. Run:
 
    ```sh
-   nanny supervise --worker "recorded page" --goal goal.md --start
+   nanny supervise --worker "recorded page" --goal goal.md
    ```
+
+   Add `--start` only if the user asked you to start idle work. It hands the goal to a worker that waits for its first assignment.
 
    `--worker` matches part of a pane's label or title, or an exact block ID. The command starts a controller if none is running.
 3. Do what `next` in the output says. Tell the user what the output shows, not more.
-4. End your turn. RoboNanny types each message into your prompt, which must be idle and empty. Do not poll or sleep.
+4. Start the command in `guard` as a background command of your own shell, one that keeps running after your turn. In Claude Code, set `run_in_background`. If the controller stops, it starts a new one, restores the pair and has a missed stop announced. It ends by itself after `nanny detach`. If it ends earlier, [read what it printed](#recover). Skip this step if you cannot keep a background command.
+5. End your turn. RoboNanny types each message into your prompt, which must be idle and empty. A running background command does not matter. Do not poll or sleep.
 
 | Output | Meaning |
 | --- | --- |
@@ -47,6 +50,8 @@ If the command fails, act on its error:
 - The container has no compatible nanny: ask the user for consent, then run the printed command from the RoboNanny checkout.
 - It asks for `--rebind`: see [Recover](#recover).
 - `Worker has prior activity`: repeat without `--start`.
+
+`[nanny WORKER] Turn ended five minutes ago, but a background command of the worker still runs` leaves a decision to you: wait if the goal depends on that command, otherwise review.
 
 An approval, trust or login prompt in either pane belongs to the user. Report it as a [blocker](#report-a-blocker). `[nanny WORKER] The worker has waited for a minute…` reports such a prompt during a turn. Stay attached.
 
@@ -123,7 +128,7 @@ Temporary Rex or Docker trouble is not reported as a loss. RoboNanny keeps check
 
 - An approval that somebody answers within a minute.
 - A worker observed through an App Server that waits for an approval. See [observation](setup.md#observe-a-daemon-backed-codex-thread).
-- A controller that stopped. `nanny` then reports a refused connection, or `Unknown registration` after a restart. See [Recover](#recover).
+- A controller that stopped while no `nanny guard` runs. `nanny` then reports a refused connection, or `Unknown registration` after a restart. See [Recover](#recover).
 
 If the user asks about a silent worker, run `nanny capture WORKER`.
 
@@ -137,6 +142,8 @@ If the user asks about a silent worker, run `nanny capture WORKER`.
 A stop that ends while you are busy, or while your prompt holds a draft, arrives later. `nanny status WORKER` shows it as `deferred`. If you start a turn just as a message is pasted, its text waits in your prompt. RoboNanny sends the missing Enter before any later message, if the prompt still holds exactly that text.
 
 ## Recover
+
+When `nanny guard WORKER` ends while you still supervise the worker, its last line says why. If it reports a lost worker, see [above](#when-the-worker-is-lost). If supervision was not restored, handle the reason like a refusal of `nanny supervise` below. Do not restart the guard until the pair is attached again.
 
 After a controller restart, a moved pane or any doubt, repeat the `nanny supervise` command without `--start`. It checks both agents again, reuses what is valid and reports a stop you missed as `review-required`.
 
@@ -154,4 +161,4 @@ You are done when `nanny status WORKER` shows that agent under `binding`.
 
 ## Clean up
 
-`nanny detach WORKER` stops the messages and is remembered. Pairings and the controller log are kept in `~/.local/state/robonanny`, or under `XDG_STATE_HOME`. They hold the goal's path and hash, not its text. The controller runs until it is stopped. [Removal](setup.md#build-and-install) of the executables is separate.
+`nanny detach WORKER` stops the messages and is remembered. Pairings and the controller log are kept in `~/.local/state/robonanny`, or under `XDG_STATE_HOME`. They hold the goal's path and hash, not its text. The guard ends within seconds. The controller runs until it is stopped. [Removal](setup.md#build-and-install) of the executables is separate.

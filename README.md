@@ -66,7 +66,7 @@ The receiver must be idle with an empty, recognized prompt. A notification refus
 
 If the worker's process exits or its container terminal is lost, the supervisor is told once. Temporary Rex or Docker trouble is not reported as a loss. A worker that waits for an approval, a login or an answer for a minute is reported too.
 
-Registrations stay in memory. Repeating the setup command restores a pair after a controller restart. RoboNanny does not launch or restart agents.
+Registrations stay in memory. While the supervisor keeps `nanny guard` running in its shell, a stopped controller is started again and the pair restored. Otherwise, repeating the setup command restores it. RoboNanny does not launch or restart agents.
 
 ## Adding another agent
 

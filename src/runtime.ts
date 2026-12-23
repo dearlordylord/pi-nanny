@@ -5,15 +5,22 @@ import type { RexApi } from "./rex.js"
 
 // An agent waits at its prompt in each of these states, also after a turn that failed.
 export const stopped: readonly string[] = ["done", "idle", "error"]
+// A turn is over while a command that it started still runs. Claude Code reports this as working, with a note.
+const background = "background"
+export const atPrompt: readonly string[] = [...stopped, background]
+const backgroundNote = /^\d+ .+ still running$/u
 const Record = Schema.Struct({
   id: Schema.optional(Schema.String),
   state: Schema.String,
+  msg: Schema.optional(Schema.String),
   app: Schema.optional(Schema.String),
   effective_app: Schema.optional(Schema.String),
   owner: Schema.Struct({ pid: Schema.Number }),
   updated_at: Schema.String
 })
 export type StatusRecord = typeof Record.Type
+const settled = (record: StatusRecord): StatusRecord =>
+  record.state === "working" && backgroundNote.test(record.msg ?? "") ? { ...record, state: background } : record
 const Status = Schema.Struct({ records: Schema.Array(Record) })
 export function rootRecord(instance: RegisteredInstance, record: StatusRecord): boolean {
   return (
@@ -25,9 +32,8 @@ export function rootRecord(instance: RegisteredInstance, record: StatusRecord): 
 }
 export const statusRecords = Effect.fn("statusRecords")(function* (instance: RegisteredInstance, rex: RexApi) {
   const raw = yield* rex.request(instance.address, { type: "status" })
-  return (yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Status))(raw)).records.filter((row) =>
-    rootRecord(instance, row)
-  )
+  const { records } = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Status))(raw)
+  return records.filter((row) => rootRecord(instance, row)).map(settled)
 })
 const Event = Schema.Struct({
   payload: Schema.Struct({
@@ -66,7 +72,8 @@ function normalizePayload(name: string, payload: unknown, instance: RegisteredIn
   if (Option.isNone(decodedChange)) return
   const changed = decodedChange.value
   if (!changedRoot(instance, changed)) return
-  return changed.record.state === "working" ? { type: "working" } : { type: "waiting", activity: changed.record }
+  const activity = settled(changed.record)
+  return activity.state === "working" ? { type: "working" } : { type: "waiting", activity }
 }
 function changedRoot(instance: RegisteredInstance, changed: typeof Changed.Type): boolean {
   return changed.id === "" && rootRecord(instance, changed.record)

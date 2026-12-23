@@ -93,7 +93,8 @@ export interface SuperviseInput {
   readonly start: boolean
   readonly rebind: boolean
 }
-export const supervise = Effect.fn("supervise")(function* (input: SuperviseInput) {
+// Connects both agents through a running controller and records the pair. It sends neither of them anything.
+const connect = Effect.fn("connect")(function* (input: SuperviseInput) {
   const files = yield* SetupFiles
   const controller = yield* SetupController
   const goalText = yield* files.read(resolve(input.goal))
@@ -105,13 +106,22 @@ export const supervise = Effect.fn("supervise")(function* (input: SuperviseInput
   yield* bind(worker, reviewer.id, input.rebind, { path: recorded.goal, revision: recorded.revision })
   const intent = { ...recorded, worker: worker.id, reviewer: reviewer.id }
   yield* files.save(path, JSON.stringify(intent))
+  return { goalText, intent, path, reused, reviewer, worker }
+})
+const attachedIntent = (intent: RecoveryIntent, assigned: boolean) =>
+  JSON.stringify({ ...intent, assigned: intent.assigned || assigned, disposition: "attached" })
+export const pair = Effect.fn("pair")(function* (input: SuperviseInput) {
+  const files = yield* SetupFiles
+  const { intent, path, worker } = yield* connect(input)
+  yield* files.save(path, attachedIntent(intent, false))
+  return { worker }
+}, Effect.scoped)
+export const supervise = Effect.fn("supervise")(function* (input: SuperviseInput) {
+  const files = yield* SetupFiles
+  const { goalText, intent, path, reused, reviewer, worker } = yield* connect(input)
   const observed = yield* reconcile(worker.id)
   const { assignment, turn } = yield* assign(input, intent, observed.phase, goalText, path)
-  if (assignment !== "uncertain")
-    yield* files.save(
-      path,
-      JSON.stringify({ ...intent, assigned: intent.assigned || assignment === "handed-off", disposition: "attached" })
-    )
+  if (assignment !== "uncertain") yield* files.save(path, attachedIntent(intent, assignment === "handed-off"))
   return {
     controller: reused ? "reused" : "started",
     worker: worker.id,
@@ -122,6 +132,7 @@ export const supervise = Effect.fn("supervise")(function* (input: SuperviseInput
     ...(turn === undefined ? {} : { turn }),
     firstReview: "not-observed",
     next: nextStep(worker.id, intent.goal, observed.phase, assignment, turn),
+    guard: `nanny guard ${worker.id}`,
     goal: { path: intent.goal, revision: intent.revision }
   }
 }, Effect.scoped)
@@ -221,7 +232,8 @@ function refuseConflict(own: RecoveryIntent | undefined, saved: readonly SavedIn
     ? Effect.void
     : Effect.fail(
         new SetupError({
-          message: `${conflict}. Nothing was sent. Check the worker, then repeat with --rebind to confirm`
+          message: `${conflict}. Nothing was sent. Check the worker, then repeat with --rebind to confirm`,
+          conflict: true
         })
       )
 }

@@ -2,14 +2,15 @@ import { readFile as readFileCallback } from "node:fs"
 import { Config, Data, Effect, Layer, Option, Schema } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { AppServerLive } from "./app-server.js"
-import { listAgents, printProcess, writeMarker } from "./container-helper.js"
+import { listAgents, printProcess, processExists, writeMarker } from "./container-helper.js"
 import { doctor } from "./discovery.js"
 import { nativeIdentity, runtimeHook } from "./enrollment.js"
 import { ancestorKinds, findAncestor, inspectProcess } from "./process-tree.js"
+import { guard } from "./guard.js"
 import { prepareHooks } from "./hooks.js"
 import { client, serve } from "./http.js"
 import type { Request } from "./http.js"
-import { IdentityLive } from "./identity.js"
+import { ending, IdentityLive } from "./identity.js"
 import { ObservedThread, RegisteredInstance } from "./model.js"
 import { ObserversLive } from "./observers.js"
 import { RexDeliveryLive } from "./rex-delivery.js"
@@ -84,6 +85,15 @@ const superviseCommand = Command.make("supervise", superviseFlags, (flags) =>
   }).pipe(Effect.provide(setupLayer))
 ).pipe(Command.withDescription("Review a worker from this agent pane"))
 
+const guardEnds = "2 seconds"
+const guardCommand = Command.make("guard", { worker }, ({ worker: id }) =>
+  Effect.gen(function* () {
+    const caller = yield* findAncestor(ancestorKinds, process.ppid, inspectProcess)
+    yield* write(
+      yield* guard({ worker: id, caller: caller.pid, state: yield* stateDirectory, alive: processExists, ending })
+    )
+  }).pipe(Effect.provide(setupLayer))
+).pipe(Command.withDescription("Restore supervision if the controller stops, until it ends. Run it in the background"))
 const observeFlags = {
   endpoint: requiredFlag("endpoint", "SOCKET", "Absolute path of the Codex App Server socket"),
   thread: optionalFlag("thread", "ID", "Codex thread. The worker's own thread is the default"),
@@ -147,7 +157,11 @@ const continueCommand = Command.make(
 ).pipe(Command.withDescription("Send the evidence gap on stdin to a reviewed worker"))
 const detachCommand = Command.make("detach", { worker }, ({ worker: id }) =>
   Effect.gen(function* () {
-    yield* write(yield* detachWorker(yield* stateDirectory, id))
+    const answer = yield* detachWorker(yield* stateDirectory, id)
+    // The end of a background command starts a new turn in some agents. A guard that ends before this command
+    // returns is part of the turn that detaches.
+    yield* Effect.sleep(guardEnds)
+    yield* write(answer)
   }).pipe(Effect.provide(setupLayer))
 ).pipe(Command.withDescription("Stop reviewing a worker"))
 
@@ -237,6 +251,7 @@ const nanny = Command.make("nanny").pipe(
     doctorCommand,
     targetsCommand,
     superviseCommand,
+    guardCommand,
     captureCommand,
     reviewCommand,
     continueCommand,

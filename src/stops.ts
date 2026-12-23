@@ -1,7 +1,7 @@
 import { isEnding, isTerminal } from "./model.js"
 import type { Outcome, Participant, RegisteredInstance, SourceState } from "./model.js"
 import type { Activity, ObservationEvent } from "./observation.js"
-import { stopped } from "./runtime.js"
+import { atPrompt } from "./runtime.js"
 // Reads a turn's end or start out of what an agent reports about itself.
 type SourceOutcome = Outcome | undefined
 export type WaitingEvent = Extract<ObservationEvent, { readonly type: "waiting" }>
@@ -30,6 +30,7 @@ export function waitingOutcome(
   if (!active) return
   if (state === "idle" && candidate === "interrupted") return candidate
   const outcomes = new Map<string, Outcome>([
+    ["background", "background"],
     ["blocked", "blocked"],
     ["error", "failed"],
     ["idle", "unknown"],
@@ -42,7 +43,7 @@ export function waitingOutcome(
 export function startedTurn(before: Activity | undefined, now: Activity | undefined, ran: boolean): boolean {
   if (now?.state === "working") return true
   if (now === undefined || before === undefined || now.updated_at === before.updated_at) return false
-  return (ran ? stopped : ["done", "error"]).includes(now.state)
+  return (ran ? atPrompt : ["done", "error", "background"]).includes(now.state)
 }
 export function sameActivity(left: Activity | undefined, right: Activity | undefined): boolean {
   return left?.updated_at === right?.updated_at && left?.state === right?.state
@@ -54,3 +55,10 @@ export function sameStop(before: SourceState, after: SourceState): boolean {
     after.generation === before.generation
   )
 }
+// Whether the reviewer has the latest confirmed stop. An uncertain delivery counts, because it is never repeated.
+export const handledStop = ({ candidate, deferred, lastAttempt, result, reviewed }: SourceState): boolean =>
+  candidate === undefined &&
+  deferred === undefined &&
+  lastAttempt?.result._tag !== "Attached" &&
+  (reviewed === true || result._tag === "HandedOff" || result._tag === "Unknown")
+export const outcomeOf = (state: string): Outcome => waitingOutcome(state, true, undefined, "terminal") ?? "unknown"

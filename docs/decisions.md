@@ -28,4 +28,8 @@ Rex accepts a block ID in place of a session. Addressing by block keeps a pair w
 
 Identity compares what the kernel reports about a process: its executable file, start time and terminal. The command line is not evidence, since a path in it can contain spaces and a process can rewrite it. A hook and the controller run with different locales and time zones, so both read process data in one fixed environment.
 
+A killed controller cannot report its own end, and RoboNanny installs no service that could. The reviewer therefore runs `nanny guard` in its own shell. It exists only while the reviewer supervises the worker, holds no authority of its own and repeats the setup that the user already asked for. It never decides what setup would ask about. It remembers the latest stop that the reviewer received, so that a new controller announces only a newer one.
+
+Claude Code reports `working` while a background command runs, although its turn is over. A reviewer in that state can receive messages. A worker in that state is reported after five minutes, because the command may be the test that it waits for.
+
 The command line uses Effect's CLI module, with stand-ins for the platform services that only its prompts and path options need.

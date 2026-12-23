@@ -85,6 +85,8 @@ export const startContainer = (root, ...args) => {
   assert.match(id, exactId, `docker run: ${started.stderr}${started.error ?? ""}`)
   return id
 }
+const removalLooks = 30
+const removalPause = 1000
 const removeContainers = () => {
   const ids = containers.filter((receipt) => existsSync(receipt)).map((receipt) => readFileSync(receipt, "utf8").trim())
   for (const id of ids.filter((value) => exactId.test(value))) {
@@ -93,7 +95,13 @@ const removeContainers = () => {
       continue
     }
     docker("rm", "--force", id)
-    const left = docker("container", "inspect", "--format", "{{.State.Status}}", id)
+    const inspect = () => docker("container", "inspect", "--format", "{{.State.Status}}", id)
+    // A busy daemon finishes a removal after its command has returned.
+    let left = inspect()
+    for (let look = 0; look < removalLooks && /^(?:removing|dead)/u.test(left.stdout); look++) {
+      sleep(removalPause)
+      left = inspect()
+    }
     const removed = left.status !== 0 && /no such container/iu.test(left.stderr)
     say(removed ? `removed container ${id}` : `container ${id} may remain: ${left.stdout}${left.stderr}`)
     if (!removed) process.exitCode = 1

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict"
-import { writeFileSync } from "node:fs"
+import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { check, controllerPid, entries, env, hostAgent, installNanny, nanny, notices, pane, pauseRex, review, rex, root, run, runLab, startReviewer, startRex, submit, turns, until } from "./lab.mjs"
+import { check, controllerPid, entries, env, hostAgent, installNanny, nanny, notices, pane, pauseRex, review, rex, root, run, runLab, sleep, startReviewer, startRex, submit, turns, until } from "./lab.mjs"
 import { loseDetached, loseWorker, prepareLosses, silent, twoLooks } from "./losses.mjs"
 // Offline acceptance of a native reviewer and a native worker on the machine that runs this script.
 const workerLog = join(root, "worker.log")
 const count = { agents: 2, second: 2, third: 3, fourth: 4 }
+const quiet = 4000
 const last = (rows) => rows[rows.length - 1]
 const scenario = () => {
   startRex()
@@ -50,6 +51,20 @@ const scenario = () => {
     assert.equal(report.controller, "started")
     assert.equal(report.assignment, "already-assigned")
     assert.equal(workerTurns().length, count.second)
+  })
+  check("a guard in the reviewer's shell restores a killed controller and has the missed stop announced once", () => {
+    const received = notices().length
+    const output = join(root, "guard.txt")
+    assert.equal(review(reviewer, `nanny guard ${id.worker} > ${output} 2>&1 & sleep 3`).code, 0)
+    process.kill(Number(controllerPid()), "SIGKILL")
+    submit(worker, "continue")
+    until("missed stop", () => notices().length === received + 1)
+    sleep(quiet)
+    assert.equal(notices().length, received + 1)
+    assert.equal(review(reviewer, `nanny detach ${id.worker}`).code, 0)
+    until("guard end", () => readFileSync(output, "utf8").includes("no longer reports"))
+    const again = review(reviewer, `nanny supervise --worker direct --goal ${goal} --rebind`)
+    assert.equal(again.code, 0, again.text)
   })
   check("Codex can review Claude Code", () => {
     env.FAKE_LOG = join(root, "codex-reviewer.log")
