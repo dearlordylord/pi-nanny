@@ -169,7 +169,15 @@ export const makeService = Effect.gen(function* () {
       yield* identity.verify(instance)
       return yield* rex.request(instance.address, { type: "capture" })
     })
-  return { controller, register, remove, close, event, capture }
+  return {
+    controller,
+    register,
+    remove,
+    close,
+    event,
+    capture,
+    registrations: Ref.get(entries).pipe(Effect.map((rows) => Object.keys(rows)))
+  }
 })
 export type Service = Effect.Success<typeof makeService>
 export function waitingOutcome(state: string, active: boolean, candidate: Outcome | undefined): Outcome | undefined {

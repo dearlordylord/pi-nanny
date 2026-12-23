@@ -159,3 +159,21 @@ effectTest(
     assert.equal((yield* service.controller.status("source")).binding, undefined)
   })
 )
+effectTest(
+  "doctor is read-only and identifies each controller lifetime",
+  Effect.gen(function* () {
+    const fixture = rexFixture()
+    const service = yield* Effect.provide(makeService, fixture.layer)
+    const first = yield* serve(0, service)
+    const second = yield* serve(0, service)
+    const query = (server: typeof first) => {
+      const address = server.address()
+      assert.ok(address !== null && typeof address !== "string")
+      return client({ op: "doctor" }, `http://127.0.0.1:${address.port}`)
+    }
+    const one = yield* query(first)
+    assert.equal(one, yield* query(first))
+    assert.notEqual(one, yield* query(second))
+    assert.match(one, /"service":"robonanny","protocol":1/)
+  })
+)

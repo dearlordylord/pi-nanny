@@ -31,6 +31,7 @@ function hook(id: string, args: readonly string[]): Effect.Effect<Request, unkno
 function request(args: readonly string[]): Effect.Effect<Request, unknown> {
   return Effect.gen(function* () {
     const [operation, id, target] = args
+    if (operation === "doctor") return { op: "doctor" }
     if (id === undefined)
       return yield* Effect.fail(new CliError({ message: "Provide explicit registration ID or file" }))
     switch (operation) {

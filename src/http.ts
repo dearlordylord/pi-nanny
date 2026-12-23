@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { createServer, request as httpRequest } from "node:http"
 import type { IncomingMessage } from "node:http"
 import { Cause, Config, Data, Effect, Schema } from "effect"
@@ -17,6 +18,7 @@ const SourceEvent = Schema.Union([
   })
 ])
 const Request = Schema.Union([
+  Schema.Struct({ op: Schema.Literal("doctor") }),
   Schema.Struct({ op: Schema.Literal("register"), instance: RegisteredInstance }),
   Schema.Struct({
     op: Schema.Literal("hook"),
@@ -74,6 +76,14 @@ function dispatch(service: Service, request: Request) {
   return Effect.gen(function* () {
     yield* validateRegistration(service, request)
     switch (request.op) {
+      case "doctor":
+        return {
+          service: "robonanny",
+          protocol: 1,
+          version: "0.0.0",
+          registrations: yield* service.registrations,
+          rexAccess: "not-probed"
+        }
       case "register":
         yield* service.register(request.instance)
         return { stored: true, registration: (yield* service.controller.status(request.instance.id)).registration }
@@ -95,6 +105,7 @@ function dispatch(service: Service, request: Request) {
 }
 export function serve(port: number, service: Service) {
   return Effect.gen(function* () {
+    const instanceId = randomUUID()
     const scope = yield* Effect.scope
     const server = createServer((request, response) => {
       const handle = Effect.gen(function* () {
@@ -103,7 +114,23 @@ export function serve(port: number, service: Service) {
           return yield* Effect.fail(new HttpError({ message: "Unknown operation" }))
         if (request.headers["content-type"] !== "application/json" || request.headers.origin !== undefined)
           return yield* Effect.fail(new HttpError({ message: "Use a native JSON client" }))
-        response.end(JSON.stringify({ result: yield* dispatch(service, yield* body(request)) }))
+        const operation = yield* body(request)
+        const result = yield* dispatch(service, operation)
+        response.end(
+          JSON.stringify({
+            result:
+              operation.op === "doctor"
+                ? {
+                    service: "robonanny",
+                    protocol: 1,
+                    version: "0.0.0",
+                    registrations: yield* service.registrations,
+                    rexAccess: "not-probed",
+                    instanceId
+                  }
+                : result
+          })
+        )
       }).pipe(
         Effect.catch((error) =>
           Effect.sync(() => {
