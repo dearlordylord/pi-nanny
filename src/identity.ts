@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto"
 import { Context, Data, Effect, Layer, Schema } from "effect"
-import type { RegisteredInstance, VerifiedProcessIdentity } from "./model.js"
+import type { TerminalInstance, VerifiedProcessIdentity } from "./model.js"
 import { Rex } from "./rex.js"
 import type { RexApi } from "./rex.js"
 import { command } from "./transport.js"
@@ -50,7 +50,7 @@ export const nativeSnapshot = Effect.fn("nativeSnapshot")(function* (pid: number
   const args = (yield* command("ps", ["-p", String(pid), "-o", "args="])).trim()
   return { start, tty, executable, args }
 })
-export const verifyIdentity = Effect.fn("verifyIdentity")(function* (instance: RegisteredInstance, rex: RexApi) {
+export const verifyIdentity = Effect.fn("verifyIdentity")(function* (instance: TerminalInstance, rex: RexApi) {
   const { identity } = instance
   const current = identity._tag === "Docker" ? yield* dockerRuntime(identity) : yield* nativeSnapshot(identity.pid)
   yield* qualifyAgent(instance.kind, current.executable, current.args)
@@ -63,7 +63,7 @@ export const verifyIdentity = Effect.fn("verifyIdentity")(function* (instance: R
       return yield* Effect.fail(new IdentityFailure({ message: "Outer Docker pane owner changed" }))
   }
 })
-export const verifyNativePane = Effect.fn("verifyNativePane")(function* (instance: RegisteredInstance, rex: RexApi) {
+export const verifyNativePane = Effect.fn("verifyNativePane")(function* (instance: TerminalInstance, rex: RexApi) {
   if (["", "?", "??"].includes(instance.identity.tty))
     return yield* Effect.fail(new IdentityFailure({ message: "Runtime has no terminal" }))
   const raw = yield* rex.request(instance.address, { type: "process" })
@@ -75,7 +75,7 @@ const outputScript = `import os,sys
 f=os.open(sys.argv[1],os.O_WRONLY|os.O_NOCTTY)
 try: os.write(f,bytes.fromhex(sys.argv[2]))
 finally: os.close(f)`
-const emit = Effect.fn("emit")(function* (instance: RegisteredInstance, text: string) {
+const emit = Effect.fn("emit")(function* (instance: TerminalInstance, text: string) {
   if (instance.identity._tag !== "Docker")
     return yield* Effect.fail(new IdentityFailure({ message: "Expected Docker identity" }))
   yield* command("docker", [
@@ -88,7 +88,7 @@ const emit = Effect.fn("emit")(function* (instance: RegisteredInstance, text: st
     Buffer.from(text).toString("hex")
   ])
 })
-export const attest = Effect.fn("attest")(function* (instance: RegisteredInstance, rex: RexApi) {
+export const attest = Effect.fn("attest")(function* (instance: TerminalInstance, rex: RexApi) {
   yield* verifyIdentity(instance, rex)
   if (instance.identity._tag === "Native") return
   const nonce = randomBytes(nonceBytes).toString("base64")
@@ -122,7 +122,7 @@ export function qualifiedAgent(kind: string, executable: string, args: string): 
       ? /(?:^|\/)claude$|\/claude\/versions\/|\/\.local\/share\/claude\/versions\//u.test(executable)
       : qualifiedPi(executable, args)
 }
-export const withPaneOwner = Effect.fn("withPaneOwner")(function* (instance: RegisteredInstance, rex: RexApi) {
+export const withPaneOwner = Effect.fn("withPaneOwner")(function* (instance: TerminalInstance, rex: RexApi) {
   if (instance.identity._tag !== "Docker") return instance
   const raw = yield* rex.request(instance.address, { type: "process" })
   const process = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Processes))(raw)
@@ -139,9 +139,9 @@ function qualifiedPi(executable: string, args: string): boolean {
 }
 export class IdentityError extends Data.TaggedError("IdentityError")<{ readonly cause: unknown }> {}
 export interface IdentityApi {
-  readonly verify: (instance: RegisteredInstance) => Effect.Effect<void, IdentityError>
-  readonly attest: (instance: RegisteredInstance) => Effect.Effect<void, IdentityError>
-  readonly owner: (instance: RegisteredInstance) => Effect.Effect<RegisteredInstance, IdentityError>
+  readonly verify: (instance: TerminalInstance) => Effect.Effect<void, IdentityError>
+  readonly attest: (instance: TerminalInstance) => Effect.Effect<void, IdentityError>
+  readonly owner: (instance: TerminalInstance) => Effect.Effect<TerminalInstance, IdentityError>
 }
 export class Identity extends Context.Service<Identity, IdentityApi>()("nanny/Identity") {}
 export const IdentityLive = Layer.effect(

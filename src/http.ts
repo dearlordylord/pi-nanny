@@ -3,10 +3,10 @@ import type { IncomingMessage } from "node:http"
 import { Cause, Config, Data, Effect, Schema } from "effect"
 import { Attribution, InstanceId, RegisteredInstance, VerifiedProcessIdentity } from "./model.js"
 import type { Service } from "./service.js"
+import { clientTimeout } from "./transport.js"
 const successStatus = 200
 const serverFailureStatus = 500
 const maxBodyBytes = 16384
-const requestTimeout = 10000
 const Outcome = Schema.Literals(["completed", "failed", "interrupted", "unknown"])
 const SourceEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literals(["start", "working"]), attribution: Schema.optional(Attribution) }),
@@ -32,7 +32,7 @@ const Request = Schema.Union([
     registration: Schema.optional(Schema.String)
   }),
   Schema.Struct({
-    op: Schema.Literals(["detach", "status", "capture"]),
+    op: Schema.Literals(["detach", "remove", "status", "capture"]),
     id: InstanceId,
     registration: Schema.optional(Schema.String)
   })
@@ -86,6 +86,10 @@ function dispatch(service: Service, request: Request) {
       case "detach":
         yield* service.controller.detach(request.id)
         return { stored: true }
+      case "remove":
+        yield* service.controller.status(request.id)
+        yield* service.remove(request.id)
+        return { stored: true }
       case "status":
         return yield* service.controller.status(request.id)
       case "capture":
@@ -124,7 +128,7 @@ export function serve(port: number, service: Service) {
       )
       Effect.runFork(Effect.forkIn(handle, scope))
     })
-    server.requestTimeout = requestTimeout
+    server.requestTimeout = clientTimeout
     server.headersTimeout = 5000
     yield* Effect.acquireRelease(
       Effect.callback<void, HttpError>((resume) => {
@@ -153,7 +157,7 @@ export function client(request: Request, endpoint?: string): Effect.Effect<strin
     return yield* Effect.callback<string, HttpError>((resume) => {
       const outgoing = httpRequest(
         new URL("/nanny", url),
-        { method: "POST", timeout: requestTimeout, headers: { "Content-Type": "application/json" } },
+        { method: "POST", timeout: clientTimeout, headers: { "Content-Type": "application/json" } },
         (response) => {
           const chunks: Buffer[] = []
           response.on("data", (chunk: Buffer) => chunks.push(chunk))

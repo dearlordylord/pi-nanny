@@ -5,7 +5,7 @@ Run the controller on a Mac. Give each participating Rex pane its own registrati
 ## Requirements
 
 - macOS with Node.js 22.19 or newer, pnpm 10.29.3, and the [Rex CLI](https://www.superlogical.com/rex/docs/automate/cli).
-- A source running Pi, local/direct Codex CLI, or Claude Code in a Rex pane.
+- A source running Pi, local/direct Codex CLI, or Claude Code in a Rex pane, or a Codex thread in a shared daemon.
 - A receiver running local/direct Codex CLI or Claude Code in another Rex pane on the same Mac Rex server.
 - For Docker, Mac Docker CLI access, Python 3 inside the container, and a Rex pane whose outer process is `docker-tools`.
 
@@ -69,7 +69,7 @@ Create `reviewer.json` with `id: "reviewer"`, `kind: "codex"` or `kind: "claude"
 
 ### Codex CLI
 
-Use local/direct execution. The qualified Codex runtime supports `codex --no-daemon`. Shared daemon and remote hooks cannot prove which client pane they belong to.
+Use local/direct execution. The qualified Codex runtime supports `codex --no-daemon`. For a worker in a shared daemon, follow [the next section](#codex-in-a-shared-daemon) instead.
 
 Enable hooks in that pane's Codex configuration:
 
@@ -105,6 +105,40 @@ Merge the following events into that runtime's `hooks.json` under its `CODEX_HOM
 The `SessionStart` matcher leaves out `compact`, because registering again after a compaction [drops the attachment](https://github.com/dearlordylord/robonanny/issues/10).
 
 Keep hook configuration scoped to the intended pane. Two Codex instances that share one `CODEX_HOME` also share its hook configuration. Use separate runtime configurations when those panes need different registration IDs. Approve the configured hook commands through Codex's normal trust flow.
+
+### Codex in a shared daemon
+
+A thread in a shared Codex daemon can be a worker, not a supervisor. The daemon's hooks cannot identify one thread's terminal, so this setup uses no hooks and no Rex address. The worker registers its own thread.
+
+Create `worker.json` with the absolute path of the daemon's control socket:
+
+```json
+{
+  "id": "worker",
+  "kind": "codex",
+  "daemon": {
+    "socketPath": "/Users/you/.codex/app-server-control/app-server-control.sock"
+  }
+}
+```
+
+For a daemon in a Docker container, give the socket path inside the container. Add `containerId` with the full 64-character container ID to `daemon`. The controller runs `codex app-server proxy` through `docker exec`, so the container's default user needs `codex` on its `PATH` and access to the socket.
+
+Ask the worker to run this command in its main conversation:
+
+```sh
+nanny enroll /absolute/path/worker.json
+```
+
+Codex tells each command which thread runs it, and `nanny enroll` registers that thread. Commands get their environment from the daemon, so `nanny` must be on the `PATH` of the shell that starts the daemon. A login profile that replaces `PATH` must include it too. Set `NANNY_URL` there too if you use it, as a [Docker agent](#docker-agents) must. The command needs network access to the controller. Approve it if the Codex sandbox asks.
+
+The supervisor is notified when a turn completes, fails, or is interrupted. A worker that waits for an approval or an answer has not stopped, so it sends no notification. `nanny capture worker` shows the wait.
+
+RoboNanny does not know which Rex pane displays the thread. In the [supervisor's goal](#give-the-supervisor-a-goal), name the pane to use for the next instruction, because `nanny status worker` has no address for it.
+
+The controller reconnects after the daemon restarts. If the daemon stays away for ten minutes, or the thread has no turns for that long, the registration ends and `nanny status worker` reports it as unknown. Enroll and attach again.
+
+A new conversation is a new thread. Run `nanny remove worker`, then enroll and attach again.
 
 ### Claude Code
 
@@ -172,7 +206,7 @@ nanny status worker
 
 Attachment takes effect on the worker's next stop. The receiver needs an idle, empty prompt. It does not need access to the worker's Rex socket to run `nanny capture worker`.
 
-Detach with `nanny detach worker`. Pi also supports `/nanny attach reviewer`, `/nanny status`, and `/nanny detach` inside its TUI.
+Detach with `nanny detach worker`. `nanny remove worker` also deletes the registration. Pi also supports `/nanny attach reviewer`, `/nanny status`, and `/nanny detach` inside its TUI.
 
 ## Manual integration
 

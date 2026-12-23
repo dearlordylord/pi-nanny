@@ -2,9 +2,9 @@ import assert from "node:assert/strict"
 import { effectTest } from "./effect-test.js"
 import { Cause, Deferred, Effect, Result } from "effect"
 import { makeService } from "../src/service.js"
-import type { RegisteredInstance } from "../src/model.js"
+import type { TerminalInstance } from "../src/model.js"
 import { rexFixture } from "./rex-fixture.js"
-const instance: RegisteredInstance = {
+const instance: TerminalInstance = {
   id: "source",
   kind: "codex",
   address: { server: "local", sessionId: "session:test", blockId: "block:source" },

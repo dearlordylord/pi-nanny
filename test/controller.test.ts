@@ -3,8 +3,8 @@ import { Deferred, Effect, Fiber, Ref, Result } from "effect"
 import { effectTest } from "./effect-test.js"
 import { DeliveryError, makeController } from "../src/controller.js"
 import type { ControllerPort } from "../src/controller.js"
-import type { RegisteredInstance } from "../src/model.js"
-function instance(id: string, kind: RegisteredInstance["kind"] = "codex"): RegisteredInstance {
+import type { TerminalInstance } from "../src/model.js"
+function instance(id: string, kind: TerminalInstance["kind"] = "codex"): TerminalInstance {
   return {
     id,
     kind,

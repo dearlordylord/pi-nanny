@@ -3,8 +3,8 @@ import assert from "node:assert/strict"
 import { effectTest } from "./effect-test.js"
 import { normalizeEvent, rootRecord } from "../src/runtime.js"
 import { sameOrigin, waitingOutcome } from "../src/service.js"
-import type { RegisteredInstance } from "../src/model.js"
-const native: RegisteredInstance = {
+import type { TerminalInstance } from "../src/model.js"
+const native: TerminalInstance = {
   id: "source",
   kind: "claude",
   address: { server: "local", sessionId: "session:test", blockId: "block:test" },
@@ -26,7 +26,7 @@ effectTest(
 effectTest(
   "Docker root owner is distinct from inner process identity",
   Effect.sync(function () {
-    const docker: RegisteredInstance = {
+    const docker: TerminalInstance = {
       ...native,
       identity: {
         _tag: "Docker",

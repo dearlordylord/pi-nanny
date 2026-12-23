@@ -7,9 +7,10 @@ import type {
   DeliveryResult,
   Outcome,
   RegisteredInstance,
-  SourceState
+  SourceState,
+  TerminalInstance
 } from "./model.js"
-import { paneKey } from "./model.js"
+import { isDaemonThread, occupantKey } from "./model.js"
 export class ControllerError extends Data.TaggedError("ControllerError")<{ readonly message: string }> {}
 export class DeliveryError extends Data.TaggedError("DeliveryError")<{
   readonly operation: string
@@ -17,9 +18,9 @@ export class DeliveryError extends Data.TaggedError("DeliveryError")<{
 }> {}
 export interface ControllerPort {
   readonly verify: (instance: RegisteredInstance) => Effect.Effect<void, DeliveryError>
-  readonly ready: (instance: RegisteredInstance) => Effect.Effect<void, DeliveryError>
-  readonly paste: (instance: RegisteredInstance, text: string) => Effect.Effect<void, DeliveryError>
-  readonly enter: (instance: RegisteredInstance) => Effect.Effect<void, DeliveryError>
+  readonly ready: (instance: TerminalInstance) => Effect.Effect<void, DeliveryError>
+  readonly paste: (instance: TerminalInstance, text: string) => Effect.Effect<void, DeliveryError>
+  readonly enter: (instance: TerminalInstance) => Effect.Effect<void, DeliveryError>
 }
 export type SourceEvent = (
   | { readonly type: "start" | "working" }
@@ -106,7 +107,7 @@ export const makeController = (port: ControllerPort, epoch = "fixture") =>
               candidate = state?.candidate
             if (state === undefined || binding === undefined || candidate !== expected) return [undefined, model]
             const receiver = lookup(model.sources, binding.target.id),
-              key = paneKey(binding.target.address)
+              key = occupantKey(binding.target)
             if (receiver === undefined) return [undefined, model]
             const next = { ...state, candidate: undefined }
             if (model.occupants.includes(key))
@@ -192,7 +193,7 @@ export const makeController = (port: ControllerPort, epoch = "fixture") =>
         Ref.update(ref, (model): Model => {
           const clean = Object.entries(model.sources).reduce(
             (m, [id, s]) =>
-              id === instance.id || paneKey(s.instance.address) === paneKey(instance.address) ? removed(m, id) : m,
+              id === instance.id || occupantKey(s.instance) === occupantKey(instance) ? removed(m, id) : m,
             model
           )
           return {
@@ -219,9 +220,11 @@ export const makeController = (port: ControllerPort, epoch = "fixture") =>
       attach: (source, target) =>
         Effect.gen(function* () {
           yield* status(source)
-          const receiver = yield* status(target)
-          if (receiver.instance.kind === "pi")
+          const { instance } = yield* status(target)
+          if (instance.kind === "pi")
             return yield* Effect.fail(new ControllerError({ message: "Pi is not a receiver" }))
+          if (isDaemonThread(instance))
+            return yield* Effect.fail(new ControllerError({ message: "A daemon thread is not a receiver" }))
           const model = yield* Ref.get(ref)
           const cycle = (cursor: string | undefined, seen: readonly string[]): boolean =>
             cursor === undefined
@@ -231,18 +234,16 @@ export const makeController = (port: ControllerPort, epoch = "fixture") =>
             return yield* Effect.fail(new ControllerError({ message: "Self-binding or subscription cycle" }))
           yield* update(source, (s) => {
             const next = detached(s)
-            return {
-              ...next,
-              binding: { target: receiver.instance, generation: next.generation },
-              result: { _tag: "Attached" }
-            }
+            return { ...next, binding: { target: instance, generation: next.generation }, result: { _tag: "Attached" } }
           })
         }),
       event: (id, event) =>
         Effect.gen(function* () {
           const state = yield* status(id)
-          if (event.type === "settled" && state.instance.kind !== "pi")
-            return yield* Effect.fail(new ControllerError({ message: "Only Pi has authoritative settled events" }))
+          if (event.type === "settled" && state.instance.kind !== "pi" && !isDaemonThread(state.instance))
+            return yield* Effect.fail(
+              new ControllerError({ message: "Only Pi and daemon threads have authoritative settled events" })
+            )
           const candidate = "outcome" in event ? { outcome: event.outcome } : undefined
           yield* update(id, (s) => ({
             ...s,

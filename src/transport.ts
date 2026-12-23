@@ -1,5 +1,6 @@
 import { Data, Effect } from "effect"
 import { execFile } from "node:child_process"
+export const clientTimeout = 10000
 export class CommandError extends Data.TaggedError("CommandError")<{
   readonly program: string
   readonly cause: unknown

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-import { runtimeHook } from "./enrollment.js"
+import { daemonWorker, runtimeHook } from "./enrollment.js"
 import { readFile as readFileCallback } from "node:fs"
 import { Data, Effect, Layer, Schema } from "effect"
+import { CodexDaemonLive } from "./codex-daemon.js"
 import { IdentityLive } from "./identity.js"
 import { RexLive } from "./rex.js"
 import { makeService } from "./service.js"
@@ -41,6 +42,8 @@ function request(args: readonly string[]): Effect.Effect<Request, unknown> {
             yield* readFile(id, "utf8")
           )
         }
+      case "enroll":
+        return { op: "register", instance: yield* daemonWorker(id) }
       case "attach":
         if (target === undefined) return yield* Effect.fail(new CliError({ message: "Provide target registration ID" }))
         return { op: "attach", id, target }
@@ -49,7 +52,7 @@ function request(args: readonly string[]): Effect.Effect<Request, unknown> {
         return yield* hook(id, args)
       default:
         return {
-          op: yield* Schema.decodeUnknownEffect(Schema.Literals(["detach", "status", "capture"]))(operation),
+          op: yield* Schema.decodeUnknownEffect(Schema.Literals(["detach", "remove", "status", "capture"]))(operation),
           id
         }
     }
@@ -101,7 +104,7 @@ function startServer(port: number) {
         process.off("SIGINT", close).off("SIGTERM", close)
       })
     })
-  }).pipe(Effect.provide(Layer.provideMerge(IdentityLive, RexLive)))
+  }).pipe(Effect.provide(Layer.merge(CodexDaemonLive, Layer.provideMerge(IdentityLive, RexLive))))
 }
 Effect.runFork(
   Effect.scoped(main(process.argv.slice(argumentOffset))).pipe(

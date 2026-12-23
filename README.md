@@ -22,11 +22,12 @@ RoboNanny requires Rex and a controller running on your Mac.
 | --- | --- | --- |
 | [Pi](https://pi.dev/) | Yes | No |
 | Codex CLI, local/direct mode | Yes | Yes |
+| Codex CLI, shared daemon | Yes | No |
 | Claude Code | Yes | Yes |
 
 The same goal-supervision workflow covers every supported worker. Codex CLI and Claude Code can supervise each other or another instance of themselves. Each worker has one supervisor at a time. Self-pairing and notification cycles are rejected.
 
-The controller supports native Mac agents and Docker agents in Rex panes on that Mac. Shared Codex daemon/remote hooks and agents on independent remote Rex servers are unsupported. Recognition depends on the agent's process, lifecycle events, and terminal UI. See [setup and runtime requirements](docs/setup.md).
+The controller supports native Mac agents and Docker agents in Rex panes on that Mac. It also observes Codex threads in a shared Codex daemon on that Mac or in one of its Docker containers. Agents on independent remote Rex servers are unsupported. Recognition depends on the agent's process, lifecycle events, and terminal UI. See [setup and runtime requirements](docs/setup.md).
 
 ## Why /goal
 
@@ -57,7 +58,7 @@ nanny capture worker
 nanny detach worker
 ```
 
-`capture` returns the current terminal screen. It does not retrieve a saved transcript. Pi also has `/nanny attach reviewer`, `/nanny status`, and `/nanny detach`.
+`capture` returns the current terminal screen. It does not retrieve a saved transcript. For a worker in a shared Codex daemon, it returns the thread's status and latest turn. Pi also has `/nanny attach reviewer`, `/nanny status`, and `/nanny detach`.
 
 ## Delivery limits
 
