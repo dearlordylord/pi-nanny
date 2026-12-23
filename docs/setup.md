@@ -85,6 +85,7 @@ Merge the following events into that runtime's `hooks.json` under its `CODEX_HOM
   "hooks": {
     "SessionStart": [
       {
+        "matcher": "startup|resume|clear|fork",
         "hooks": [
           { "type": "command", "command": "node /absolute/path/robonanny/dist/cli.js runtime-hook /absolute/path/worker.json" }
         ]
@@ -101,6 +102,8 @@ Merge the following events into that runtime's `hooks.json` under its `CODEX_HOM
 }
 ```
 
+The `SessionStart` matcher leaves out `compact`, because registering again after a compaction [drops the attachment](https://github.com/dearlordylord/robonanny/issues/10).
+
 Keep hook configuration scoped to the intended pane. Two Codex instances that share one `CODEX_HOME` also share its hook configuration. Use separate runtime configurations when those panes need different registration IDs. Approve the configured hook commands through Codex's normal trust flow.
 
 ### Claude Code
@@ -111,7 +114,7 @@ Configure `SessionStart`, `UserPromptSubmit`, `Stop`, and `StopFailure` as synch
 node /absolute/path/robonanny/dist/cli.js runtime-hook /absolute/path/reviewer.json
 ```
 
-For each event, use the command-hook structure shown in the Codex JSON example. Store the hooks in a dedicated settings file and launch that pane with `claude --settings /absolute/path/claude-hooks.json`. Preserve existing hooks. See the [Claude Code hooks reference](https://code.claude.com/docs/en/hooks) for settings scope and hook fields.
+For each event, use the command-hook structure shown in the Codex JSON example. Keep the same matcher on `SessionStart`. Store the hooks in a dedicated settings file and launch that pane with `claude --settings /absolute/path/claude-hooks.json`. Preserve existing hooks. See the [Claude Code hooks reference](https://code.claude.com/docs/en/hooks) for settings scope and hook fields.
 
 ### Pi
 
