@@ -9,8 +9,9 @@ const compactFooterLineCount = 2
 function compactCodexFooter(lines: readonly string[]): boolean {
   return (
     lines.length === compactFooterLineCount &&
-    /^[A-Za-z0-9][^\n]* · (?:~\/|\/)[^\n]+ · [^\n]+ · Main \[default\]$/u.test(lines[0] ?? "") &&
-    /^← for agents · \? for shortcuts(?:\s+⚠ \d+ warnings · f2 to view)?$/u.test(lines[1] ?? "")
+    (/^[A-Za-z0-9][^\n]* · (?:~\/|\/)[^\n]+ · [^\n]+ · Main \[default\]$/u.test(lines[0] ?? "") ||
+      /^[A-Za-z0-9][A-Za-z0-9 ._-]* default · (?:~\/|\/)[^\n·]+ · [^\n·]+$/u.test(lines[0] ?? "")) &&
+    /^← for agents · \? for shortcuts(?:\s+⚠ \d+ warnings? · f2 to view)?$/u.test(lines[1] ?? "")
   )
 }
 export function emptyComposer(screen: string, kind: Kind): boolean {
