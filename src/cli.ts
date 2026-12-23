@@ -7,7 +7,7 @@ import { RexLive } from "./rex.js"
 import { makeService } from "./service.js"
 import { client, serve } from "./http.js"
 import type { Request } from "./http.js"
-import { RegisteredInstance } from "./model.js"
+import { TerminalInstance } from "./model.js"
 class CliError extends Data.TaggedError("CliError")<{ readonly message: string }> {}
 
 const maximumPort = 65535
@@ -37,7 +37,7 @@ function request(args: readonly string[]): Effect.Effect<Request, unknown> {
       case "register":
         return {
           op: "register",
-          instance: yield* Schema.decodeUnknownEffect(Schema.fromJsonString(RegisteredInstance))(
+          instance: yield* Schema.decodeUnknownEffect(Schema.fromJsonString(TerminalInstance))(
             yield* readFile(id, "utf8")
           )
         }

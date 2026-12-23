@@ -1,7 +1,7 @@
 import { readFile as readFileCallback, readlink as readlinkCallback } from "node:fs"
 import { Data, Effect, Schema } from "effect"
 import { client } from "./http.js"
-import { AgentKind, InstanceId, RexAddress, RegisteredInstance } from "./model.js"
+import { AgentKind, InstanceId, RexAddress, TerminalInstance } from "./model.js"
 import { nativeSnapshot, qualifiedAgent } from "./identity.js"
 import { command } from "./transport.js"
 class EnrollmentError extends Data.TaggedError("EnrollmentError")<{ readonly message: string }> {}
@@ -99,7 +99,7 @@ export const PiEnrollment = Schema.Struct({
 })
 export type PiEnrollment = typeof PiEnrollment.Type
 const enrollPiInstance = Effect.fn("enrollPiInstance")(function* (
-  instance: RegisteredInstance,
+  instance: TerminalInstance,
   enrollmentRevision: number,
   enrollmentEpoch: string
 ) {
@@ -131,7 +131,7 @@ export const renewPi = Effect.fn("renewPi")(function* (
 ) {
   const response = yield* client({ op: "status", id })
   const instance = (yield* Schema.decodeUnknownEffect(
-    Schema.fromJsonString(Schema.Struct({ result: Schema.Struct({ instance: RegisteredInstance }) }))
+    Schema.fromJsonString(Schema.Struct({ result: Schema.Struct({ instance: TerminalInstance }) }))
   )(response)).result.instance
   return yield* enrollPiInstance(instance, enrollmentRevision, enrollmentEpoch)
 })

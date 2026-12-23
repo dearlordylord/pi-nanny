@@ -1,7 +1,7 @@
 import { Data, Effect, Schema, Option } from "effect"
 import type { ControllerPort } from "./controller.js"
 import { DeliveryError } from "./controller.js"
-import type { RegisteredInstance } from "./model.js"
+import type { TerminalInstance } from "./model.js"
 import { bracketedPaste, emptyComposer } from "./receiver.js"
 import type { RexApi } from "./rex.js"
 class RuntimeError extends Data.TaggedError("RuntimeError")<{ readonly message: string }> {}
@@ -17,7 +17,7 @@ const Record = Schema.Struct({
 export type StatusRecord = typeof Record.Type
 const Status = Schema.Struct({ records: Schema.Array(Record) })
 const Receipt = Schema.Struct({ bytes_written: Schema.Number })
-export function rootRecord(instance: RegisteredInstance, record: StatusRecord): boolean {
+export function rootRecord(instance: TerminalInstance, record: StatusRecord): boolean {
   return (
     (record.id === undefined || record.id === "") &&
     record.app !== "nanny" &&
@@ -25,7 +25,7 @@ export function rootRecord(instance: RegisteredInstance, record: StatusRecord): 
     (record.effective_app ?? record.app) === (instance.kind === "claude" ? "claude-code" : instance.kind)
   )
 }
-export const statusRecords = Effect.fn("statusRecords")(function* (instance: RegisteredInstance, rex: RexApi) {
+export const statusRecords = Effect.fn("statusRecords")(function* (instance: TerminalInstance, rex: RexApi) {
   const raw = yield* rex.request(instance.address, { type: "status" })
   return (yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Status))(raw)).records.filter((row) =>
     rootRecord(instance, row)
@@ -35,7 +35,7 @@ const delivery = <A, E>(operation: string, effect: Effect.Effect<A, E>) =>
   effect.pipe(Effect.mapError((cause) => new DeliveryError({ operation, cause })))
 export function receiverPort<E>(
   rex: RexApi,
-  verify: (instance: RegisteredInstance) => Effect.Effect<void, E>
+  verify: (instance: TerminalInstance) => Effect.Effect<void, E>
 ): ControllerPort {
   return {
     verify: (instance) => delivery("verify", verify(instance)),
@@ -77,7 +77,7 @@ const Event = Schema.Struct({
 const Changed = Schema.Struct({ id: Schema.String, record: Record })
 const Removed = Schema.Struct({ ids: Schema.Array(Schema.String) })
 export type TerminalEvent = { readonly type: "invalidate" } | { readonly type: "status"; readonly record: StatusRecord }
-export function normalizeEvent(raw: unknown, instance: RegisteredInstance): TerminalEvent | undefined {
+export function normalizeEvent(raw: unknown, instance: TerminalInstance): TerminalEvent | undefined {
   const decoded = Schema.decodeUnknownOption(Event)(raw)
   if (Option.isNone(decoded)) return
   const envelope = decoded.value.payload.event
@@ -85,7 +85,7 @@ export function normalizeEvent(raw: unknown, instance: RegisteredInstance): Term
   if (envelope.type !== "block_event" || event.block_id !== instance.address.blockId) return
   return normalizePayload(event.name, event.payload, instance)
 }
-function normalizePayload(name: string, payload: unknown, instance: RegisteredInstance): TerminalEvent | undefined {
+function normalizePayload(name: string, payload: unknown, instance: TerminalInstance): TerminalEvent | undefined {
   if (name === "program_status_removed") {
     const removed = Schema.decodeUnknownOption(Removed)(payload)
     return Option.isSome(removed) && removed.value.ids.includes("") ? { type: "invalidate" } : undefined
@@ -97,12 +97,12 @@ function normalizePayload(name: string, payload: unknown, instance: RegisteredIn
   if (!changedRoot(instance, changed)) return
   return changed.record.state === "working" ? { type: "invalidate" } : { type: "status", record: changed.record }
 }
-function changedRoot(instance: RegisteredInstance, changed: typeof Changed.Type): boolean {
+function changedRoot(instance: TerminalInstance, changed: typeof Changed.Type): boolean {
   return changed.id === "" && rootRecord(instance, changed.record)
 }
 
 export function subscribe(
-  instance: RegisteredInstance,
+  instance: TerminalInstance,
   receive: (event: TerminalEvent) => void,
   failed: () => void,
   rex: RexApi

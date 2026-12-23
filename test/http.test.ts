@@ -7,10 +7,10 @@ import type { PiController } from "../src/extension.js"
 import { renewPi } from "../src/enrollment.js"
 import { client, HttpError, serve } from "../src/http.js"
 import { makeService } from "../src/service.js"
-import type { RegisteredInstance } from "../src/model.js"
+import type { TerminalInstance } from "../src/model.js"
 import { rexFixture } from "./rex-fixture.js"
 import { effectTest } from "./effect-test.js"
-const instance: RegisteredInstance = {
+const instance: TerminalInstance = {
   id: "source",
   kind: "pi",
   address: { server: "local", sessionId: "session:test", blockId: "block:source" },

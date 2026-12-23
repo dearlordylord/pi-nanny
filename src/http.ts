@@ -1,7 +1,7 @@
 import { createServer, request as httpRequest } from "node:http"
 import type { IncomingMessage } from "node:http"
 import { Cause, Config, Data, Effect, Schema } from "effect"
-import { Attribution, InstanceId, RegisteredInstance, VerifiedProcessIdentity } from "./model.js"
+import { Attribution, InstanceId, TerminalInstance, VerifiedProcessIdentity } from "./model.js"
 import type { Service } from "./service.js"
 const successStatus = 200
 const serverFailureStatus = 500
@@ -17,7 +17,7 @@ const SourceEvent = Schema.Union([
   })
 ])
 const Request = Schema.Union([
-  Schema.Struct({ op: Schema.Literal("register"), instance: RegisteredInstance }),
+  Schema.Struct({ op: Schema.Literal("register"), instance: TerminalInstance }),
   Schema.Struct({
     op: Schema.Literal("hook"),
     id: InstanceId,

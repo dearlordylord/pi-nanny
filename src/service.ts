@@ -4,13 +4,13 @@ import { makeController } from "./controller.js"
 import type { SourceEvent } from "./controller.js"
 import { Identity } from "./identity.js"
 import { Rex } from "./rex.js"
-import type { Outcome, RegisteredInstance, SourceState, VerifiedProcessIdentity } from "./model.js"
-import { paneKey } from "./model.js"
+import type { Outcome, TerminalInstance, SourceState, VerifiedProcessIdentity } from "./model.js"
+import { occupantKey } from "./model.js"
 import { receiverPort, statusRecords, subscribe } from "./runtime.js"
 import type { StatusRecord, TerminalEvent } from "./runtime.js"
 export class ServiceError extends Data.TaggedError("ServiceError")<{ readonly message: string }> {}
 interface Listener {
-  readonly instance: RegisteredInstance
+  readonly instance: TerminalInstance
   readonly token: number
   readonly close: () => void
   readonly active: boolean
@@ -82,10 +82,10 @@ export const makeService = Effect.gen(function* () {
   const launch = (effect: Effect.Effect<void, unknown>) => {
     Effect.runFork(Effect.forkIn(effect, scope))
   }
-  const register = (candidate: RegisteredInstance) =>
+  const register = (candidate: TerminalInstance) =>
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
-        const key = paneKey(candidate.address)
+        const key = occupantKey(candidate)
         const acquired = yield* Ref.modify(locks, (all) =>
           all.includes(key) || all.includes(candidate.id) ? [false, all] : [true, [...all, key, candidate.id]]
         )
@@ -94,7 +94,7 @@ export const makeService = Effect.gen(function* () {
           Effect.gen(function* () {
             const existing = yield* get(candidate.id)
             if (olderEnrollment(candidate, existing?.instance)) return yield* fail("Stale Pi session enrollment")
-            if (existing && paneKey(existing.instance.address) !== key) {
+            if (existing && occupantKey(existing.instance) !== key) {
               const live = yield* identity
                 .verify(existing.instance)
                 .pipe(Effect.match({ onFailure: () => false, onSuccess: () => true }))
@@ -105,7 +105,7 @@ export const makeService = Effect.gen(function* () {
             yield* identity.attest(instance)
             yield* remove(instance.id)
             for (const [id, row] of Object.entries(yield* Ref.get(entries)))
-              if (paneKey(row.instance.address) === key) yield* remove(id)
+              if (occupantKey(row.instance) === key) yield* remove(id)
             yield* Effect.uninterruptibleMask((restoreSubscription) =>
               Effect.gen(function* () {
                 yield* controller.register(instance)
@@ -194,7 +194,7 @@ function sameContainer(left: VerifiedProcessIdentity, right: VerifiedProcessIden
   return right._tag === "Docker" && left.containerId === right.containerId
 }
 
-function olderEnrollment(candidate: RegisteredInstance, existing: RegisteredInstance | undefined): boolean {
+function olderEnrollment(candidate: TerminalInstance, existing: TerminalInstance | undefined): boolean {
   if (existing === undefined || candidate.enrollmentRevision === undefined || existing.enrollmentRevision === undefined)
     return false
   return (
@@ -208,7 +208,7 @@ function lookup<A>(rows: Readonly<Record<string, A>>, key: string): A | undefine
   return Object.hasOwn(rows, key) ? rows[key] : undefined
 }
 
-function validateHook(instance: RegisteredInstance, input: SourceEvent, origin: VerifiedProcessIdentity | undefined) {
+function validateHook(instance: TerminalInstance, input: SourceEvent, origin: VerifiedProcessIdentity | undefined) {
   return Effect.gen(function* () {
     if (origin !== undefined && !sameOrigin(origin, instance.identity)) return yield* fail("Stale runtime hook origin")
     if (

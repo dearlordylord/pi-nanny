@@ -4,7 +4,7 @@ import { Effect, Exit } from "effect"
 import { qualifiedAgent, verifyNativePane } from "../src/identity.js"
 import { Rex } from "../src/rex.js"
 import { rexFixture } from "./rex-fixture.js"
-import type { RegisteredInstance } from "../src/model.js"
+import type { TerminalInstance } from "../src/model.js"
 effectTest(
   "Pi process title tolerates Linux cmdline padding without accepting another executable",
   Effect.sync(function () {
@@ -34,7 +34,7 @@ effectTest(
   Effect.gen(function* () {
     const fixture = rexFixture()
     const rex = yield* Effect.provide(Rex, fixture.layer)
-    const instance: RegisteredInstance = {
+    const instance: TerminalInstance = {
       id: "daemon",
       kind: "codex",
       address: { server: "local", sessionId: "session:test", blockId: "block:test" },

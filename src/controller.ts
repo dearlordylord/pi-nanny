@@ -6,27 +6,27 @@ import type {
   Candidate,
   DeliveryResult,
   Outcome,
-  RegisteredInstance,
+  TerminalInstance,
   SourceState
 } from "./model.js"
-import { paneKey } from "./model.js"
+import { occupantKey } from "./model.js"
 export class ControllerError extends Data.TaggedError("ControllerError")<{ readonly message: string }> {}
 export class DeliveryError extends Data.TaggedError("DeliveryError")<{
   readonly operation: string
   readonly cause: unknown
 }> {}
 export interface ControllerPort {
-  readonly verify: (instance: RegisteredInstance) => Effect.Effect<void, DeliveryError>
-  readonly ready: (instance: RegisteredInstance) => Effect.Effect<void, DeliveryError>
-  readonly paste: (instance: RegisteredInstance, text: string) => Effect.Effect<void, DeliveryError>
-  readonly enter: (instance: RegisteredInstance) => Effect.Effect<void, DeliveryError>
+  readonly verify: (instance: TerminalInstance) => Effect.Effect<void, DeliveryError>
+  readonly ready: (instance: TerminalInstance) => Effect.Effect<void, DeliveryError>
+  readonly paste: (instance: TerminalInstance, text: string) => Effect.Effect<void, DeliveryError>
+  readonly enter: (instance: TerminalInstance) => Effect.Effect<void, DeliveryError>
 }
 export type SourceEvent = (
   | { readonly type: "start" | "working" }
   | { readonly type: "stop" | "settled"; readonly outcome: Outcome }
 ) & { readonly attribution?: Attribution | undefined }
 export interface Controller {
-  readonly register: (instance: RegisteredInstance) => Effect.Effect<void>
+  readonly register: (instance: TerminalInstance) => Effect.Effect<void>
   readonly remove: (id: string) => Effect.Effect<void>
   readonly detach: (id: string) => Effect.Effect<void>
   readonly status: (id: string) => Effect.Effect<SourceState, ControllerError>
@@ -106,7 +106,7 @@ export const makeController = (port: ControllerPort, epoch = "fixture") =>
               candidate = state?.candidate
             if (state === undefined || binding === undefined || candidate !== expected) return [undefined, model]
             const receiver = lookup(model.sources, binding.target.id),
-              key = paneKey(binding.target.address)
+              key = occupantKey(binding.target)
             if (receiver === undefined) return [undefined, model]
             const next = { ...state, candidate: undefined }
             if (model.occupants.includes(key))
@@ -192,7 +192,7 @@ export const makeController = (port: ControllerPort, epoch = "fixture") =>
         Ref.update(ref, (model): Model => {
           const clean = Object.entries(model.sources).reduce(
             (m, [id, s]) =>
-              id === instance.id || paneKey(s.instance.address) === paneKey(instance.address) ? removed(m, id) : m,
+              id === instance.id || occupantKey(s.instance) === occupantKey(instance) ? removed(m, id) : m,
             model
           )
           return {
