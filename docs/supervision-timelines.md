@@ -197,10 +197,10 @@ sequenceDiagram
     O->>S: Goal, metric, budget, limits
     S->>W: Follow program.md within this budget
     loop The loop from program.md
-        W->>W: Edits train.py<br/>and commits
+        Note over W: Edits train.py<br/>and commits
         W->>T: uv run train.py > run.log
         T-->>W: val_bpb, or a crash
-        W->>W: Logs a row, then<br/>keeps or resets
+        Note over W: Logs a row, then<br/>keeps or resets
     end
     W->>S: Notice that the agent stopped, through RoboNanny
     Note over S: Reads the capture,<br/>results.tsv,<br/>and git log
