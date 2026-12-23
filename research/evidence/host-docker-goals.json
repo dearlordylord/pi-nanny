@@ -1,0 +1,57 @@
+{
+  "date": "2026-12-22",
+  "result": "PASS",
+  "trials": 1,
+  "externalModelCalls": true,
+  "topology": {
+    "supervisor": "host Codex CLI 0.179.0",
+    "workers": [
+      "Docker Codex CLI 0.179.0",
+      "Docker Pi 1.10.0"
+    ],
+    "rex": "same Mac server"
+  },
+  "models": {
+    "supervisor": "gpt-6.1-sol",
+    "workers": [
+      "gpt-6.1-sol",
+      "gpt-6.1-sol"
+    ]
+  },
+  "intervention": "Workers first wrote documentation, then deliberately incomplete placeholders. Only the supervisor sent implementation continuations.",
+  "checks": {
+    "beforeSupervision": "both goals incomplete",
+    "afterSupervision": {
+      "ledger": {
+        "passed": 5,
+        "total": 5
+      },
+      "names": {
+        "passed": 5,
+        "total": 5
+      }
+    },
+    "continuationsPerWorker": [
+      1,
+      1
+    ],
+    "supervisorFreshExecutions": 7,
+    "unchangedArtifactsAndIdlePanes": true
+  },
+  "bounds": {
+    "wallclockSeconds": 720,
+    "maximumContinuationsPerWorker": 4,
+    "observedWallclockSeconds": 167.44,
+    "observedQuiescenceSeconds": 39.11
+  },
+  "observations": [
+    "A simultaneous worker stop was refused while the receiver had another writer. The supervisor inspected both known workers and continued both goals.",
+    "Docker Pi 1.0.0 registration initially exposed a padded process-title qualification bug; the regression fails on the previous code and passes with normalization.",
+    "The first Docker Pi model request failed with OAuth invalid_grant. That worker was replaced by already-authenticated Codex; the Pi model arm is not counted as a successful goal run."
+  ],
+  "limitations": [
+    "One bounded functional trial does not establish universal or probabilistic convergence.",
+    "The deadline watchdog belongs to this run; RoboNanny itself does not enforce goal budgets.",
+    "No queue or automatic retry was added."
+  ]
+}

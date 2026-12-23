@@ -133,7 +133,8 @@ export const withPaneOwner = Effect.fn("withPaneOwner")(function* (instance: Reg
 })
 function qualifiedPi(executable: string, args: string): boolean {
   return (
-    /(?:^|\/)node$/u.test(executable) && (args === "pi" || /pi-coding-agent\/dist\/(?:bundle\/)?cli\.js/u.test(args))
+    /(?:^|\/)node$/u.test(executable) &&
+    (args.trim() === "pi" || /pi-coding-agent\/dist\/(?:bundle\/)?cli\.js/u.test(args))
   )
 }
 export class IdentityError extends Data.TaggedError("IdentityError")<{ readonly cause: unknown }> {}

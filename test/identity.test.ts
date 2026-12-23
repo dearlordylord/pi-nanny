@@ -6,6 +6,14 @@ import { Rex } from "../src/rex.js"
 import { rexFixture } from "./rex-fixture.js"
 import type { RegisteredInstance } from "../src/model.js"
 effectTest(
+  "Pi process title tolerates Linux cmdline padding without accepting another executable",
+  Effect.sync(function () {
+    assert.equal(qualifiedAgent("pi", "/usr/local/bin/node", "pi    "), true)
+    assert.equal(qualifiedAgent("pi", "/bin/sh", "pi    "), false)
+    assert.equal(qualifiedAgent("pi", "/usr/local/bin/node", "pi-other    "), false)
+  })
+)
+effectTest(
   "agent qualification ignores task text and working directory arguments",
   Effect.sync(function () {
     for (const kind of ["codex", "claude"]) {
