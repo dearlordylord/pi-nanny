@@ -1,0 +1,233 @@
+import { spawn } from "node:child_process"
+import { createConnection } from "node:net"
+import { duplexPair, pipeline } from "node:stream"
+import { stripVTControlCharacters } from "node:util"
+import { Context, Data, Deferred, Effect, HashMap, Layer, Option, Queue, Ref, Schema, Stream } from "effect"
+import type { Scope } from "effect"
+import { Socket } from "effect/socket"
+import WebSocket from "ws"
+import type { DaemonEndpoint, DaemonThread } from "./model.js"
+
+export class DaemonError extends Data.TaggedError("DaemonError")<{
+  readonly reason: "Lost" | "Refused" | "Unsupported"
+  readonly message: string
+}> {}
+
+const Status = Schema.Union([
+  Schema.Struct({ type: Schema.Literals(["notLoaded", "idle", "systemError"]) }),
+  Schema.Struct({ type: Schema.Literal("active"), activeFlags: Schema.Array(Schema.String) })
+])
+const Thread = Schema.Struct({ thread: Schema.Struct({ status: Status }) })
+export const TurnId = Schema.String.pipe(Schema.brand("TurnId"))
+export type TurnId = typeof TurnId.Type
+const Turn = Schema.Struct({
+  id: TurnId,
+  status: Schema.Literals(["inProgress", "completed", "failed", "interrupted"]),
+  completedAt: Schema.NullOr(Schema.Number),
+  error: Schema.NullOr(Schema.Struct({ message: Schema.String }))
+})
+const Turns = Schema.Struct({ data: Schema.Array(Turn) })
+const Item = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("commandExecution"),
+    command: Schema.String,
+    status: Schema.String,
+    exitCode: Schema.NullOr(Schema.Number),
+    aggregatedOutput: Schema.NullOr(Schema.String)
+  }),
+  Schema.Struct({
+    type: Schema.Literal("userMessage"),
+    content: Schema.Array(Schema.Struct({ type: Schema.String, text: Schema.optional(Schema.String) }))
+  }),
+  Schema.Struct({ type: Schema.Literals(["agentMessage", "plan"]), text: Schema.String }),
+  Schema.Struct({ type: Schema.String })
+])
+const Items = Schema.Struct({ data: Schema.Array(Schema.Struct({ item: Item })) })
+const TurnItems = Schema.Struct({ data: Schema.Array(Schema.Struct({ items: Schema.Array(Item) })) })
+const Frame = Schema.fromJsonString(
+  Schema.Union([
+    Schema.Struct({ id: Schema.Number, result: Schema.Unknown }),
+    Schema.Struct({ id: Schema.Number, error: Schema.Struct({ code: Schema.Number, message: Schema.String }) }),
+    Schema.Struct({
+      method: Schema.Literal("thread/status/changed"),
+      params: Schema.Struct({ threadId: Schema.String })
+    })
+  ])
+)
+
+export interface ThreadSnapshot {
+  readonly status: typeof Status.Type
+  readonly turn: typeof Turn.Type
+}
+export interface ThreadConnection {
+  readonly hints: Stream.Stream<void, DaemonError>
+  readonly snapshot: Effect.Effect<ThreadSnapshot, DaemonError>
+  readonly transcript: Effect.Effect<string, DaemonError>
+}
+export class CodexDaemon extends Context.Service<
+  CodexDaemon,
+  { readonly open: (thread: DaemonThread) => Effect.Effect<ThreadConnection, DaemonError, Scope.Scope> }
+>()("nanny/CodexDaemon") {}
+
+const requestTimeout = "5 seconds"
+const probeInterval = "15 seconds"
+const methodNotFound = -32601
+const itemLimit = 50
+const itemCharacters = 4000
+const transcriptCharacters = 32000
+
+const dial = ({ containerId, socketPath }: DaemonEndpoint) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const proxy = containerId === undefined ? undefined : spawnProxy(containerId, socketPath)
+      const stream = proxy === undefined ? createConnection(socketPath) : bridge(proxy)
+      const socket = new WebSocket("ws://localhost/rpc", { perMessageDeflate: false, createConnection: () => stream })
+      socket.on("error", () => {})
+      return { proxy, socket }
+    }),
+    ({ proxy, socket }) =>
+      Effect.sync(() => {
+        socket.terminate()
+        proxy?.kill()
+      })
+  ).pipe(Effect.map(({ socket }) => socket))
+function spawnProxy(containerId: string, socketPath: string) {
+  return spawn("docker", ["exec", "-i", containerId, "codex", "app-server", "proxy", "--sock", socketPath], {
+    stdio: ["pipe", "pipe", "ignore"]
+  })
+}
+function bridge(proxy: ReturnType<typeof spawnProxy>) {
+  const [near, far] = duplexPair()
+  proxy.on("error", () => {})
+  pipeline(proxy.stdout, far, proxy.stdin, () => near.destroy())
+  return near
+}
+
+const open = Effect.fnUntraced(function* ({ daemon, threadId }: DaemonThread) {
+  const lost = new DaemonError({
+    reason: "Lost",
+    message: `No connection to the Codex daemon at ${daemon.socketPath}${
+      daemon.containerId === undefined ? "" : ` in container ${daemon.containerId}`
+    }`
+  })
+  const closed = yield* Deferred.make<never, DaemonError>()
+  const hints = yield* Queue.sliding<void, DaemonError>(1)
+  const replies = yield* Ref.make(HashMap.empty<number, Deferred.Deferred<unknown, DaemonError>>())
+  const serial = yield* Ref.make(0)
+  const socket = yield* Socket.fromWebSocket(dial(daemon))
+  const pull = yield* Socket.readerString(socket).pipe(Effect.mapError(() => lost))
+  const writer = yield* socket.writer
+  const send = (message: object) => writer.write(JSON.stringify(message)).pipe(Effect.mapError(() => lost))
+
+  const receive = Effect.fnUntraced(function* (text: string) {
+    const frame = Option.getOrUndefined(Schema.decodeUnknownOption(Frame)(text))
+    if (frame === undefined) return
+    if ("method" in frame) {
+      if (frame.params.threadId === threadId) yield* Queue.offer(hints, undefined)
+      return
+    }
+    const reply = HashMap.get(yield* Ref.get(replies), frame.id)
+    if (Option.isNone(reply)) return
+    if ("result" in frame) yield* Deferred.succeed(reply.value, frame.result)
+    else
+      yield* Deferred.fail(
+        reply.value,
+        new DaemonError({
+          reason: frame.error.code === methodNotFound ? "Unsupported" : "Refused",
+          message: frame.error.message
+        })
+      )
+  })
+  const request = <A>(method: string, params: object, result: Schema.Codec<A, unknown>) =>
+    Effect.gen(function* () {
+      const id = yield* Ref.updateAndGet(serial, (n) => n + 1)
+      const reply = yield* Deferred.make<unknown, DaemonError>()
+      yield* Ref.update(replies, HashMap.set(id, reply))
+      return yield* send({ id, method, params }).pipe(
+        Effect.andThen(Deferred.await(reply)),
+        Effect.raceFirst(Deferred.await(closed)),
+        Effect.timeoutOrElse({ duration: requestTimeout, orElse: () => Effect.fail(lost) }),
+        Effect.ensuring(Ref.update(replies, HashMap.remove(id)))
+      )
+    }).pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(result)),
+      Effect.catchTag("SchemaError", (error) =>
+        Effect.fail(new DaemonError({ reason: "Refused", message: `Unrecognized ${method} reply: ${error.message}` }))
+      )
+    )
+
+  // `codex app-server proxy` outlives its daemon until something is written to it.
+  // This read leaves out the turns, because listing them can replay the whole history.
+  const probe = request("thread/read", { threadId }, Schema.Unknown).pipe(Effect.delay(probeInterval), Effect.forever)
+  yield* pull.pipe(
+    Effect.flatMap(Effect.forEach(receive, { discard: true })),
+    Effect.forever,
+    Effect.raceFirst(probe),
+    Effect.ensuring(Effect.andThen(Deferred.fail(closed, lost), Queue.fail(hints, lost))),
+    Effect.ignore,
+    Effect.forkScoped
+  )
+
+  yield* request(
+    "initialize",
+    // Codex adopts an ordinary client's name as the identity of the whole daemon.
+    { clientInfo: { name: "codex_app_server_daemon", title: "RoboNanny", version: "0" } },
+    Schema.Unknown
+  )
+  yield* send({ method: "initialized" })
+
+  const latestTurn = request("thread/turns/list", { threadId, limit: 1, itemsView: "notLoaded" }, Turns).pipe(
+    Effect.flatMap(({ data: [turn] }) =>
+      turn === undefined
+        ? Effect.fail(new DaemonError({ reason: "Refused", message: "The thread has no turn yet" }))
+        : Effect.succeed(turn)
+    )
+  )
+  const withNewerStatus = (turn: typeof Turn.Type) =>
+    request("thread/read", { threadId }, Thread).pipe(Effect.map(({ thread }) => ({ status: thread.status, turn })))
+  const snapshot = Effect.flatMap(latestTurn, withNewerStatus)
+  const items = (turnId: TurnId) =>
+    request("thread/items/list", { threadId, turnId, limit: itemLimit, sortDirection: "desc" }, Items).pipe(
+      Effect.map(({ data }) => data.map(({ item }) => item).reverse()),
+      Effect.catchIf(
+        (error) => error.reason === "Unsupported",
+        () =>
+          request("thread/turns/list", { threadId, limit: 1, itemsView: "full" }, TurnItems).pipe(
+            Effect.map(({ data }) => data.flatMap((turn) => turn.items).slice(-itemLimit))
+          )
+      )
+    )
+  return {
+    hints: Stream.fromQueue(hints),
+    snapshot,
+    transcript: Effect.gen(function* () {
+      const latest = yield* snapshot
+      return transcript(threadId, latest, yield* items(latest.turn.id))
+    })
+  } satisfies ThreadConnection
+})
+export const CodexDaemonLive = Layer.succeed(CodexDaemon, { open })
+
+function transcript(threadId: string, { status, turn }: ThreadSnapshot, items: readonly (typeof Item.Type)[]): string {
+  const flags = status.type === "active" && status.activeFlags.length > 0 ? ` (${status.activeFlags.join(", ")})` : ""
+  const error = turn.error === null ? "" : `\nerror: ${tail(turn.error.message, itemCharacters)}`
+  return stripVTControlCharacters(
+    `thread ${threadId}: ${status.type}${flags}\nturn ${turn.id}: ${turn.status}${error}\n\n${tail(
+      items.map(describe).join("\n\n"),
+      transcriptCharacters
+    )}\n`
+  )
+}
+function describe(item: typeof Item.Type): string {
+  if ("command" in item) {
+    const exit = item.exitCode === null ? "" : `, exit ${item.exitCode}`
+    return `$ ${tail(item.command, itemCharacters)}\n${tail(item.aggregatedOutput ?? "", itemCharacters)}\n[${item.status}${exit}]`
+  }
+  if ("text" in item) return `${item.type}: ${tail(item.text, itemCharacters)}`
+  if ("content" in item)
+    return `${item.type}: ${tail(item.content.map((part) => part.text ?? `[${part.type}]`).join("\n"), itemCharacters)}`
+  return `[${item.type}]`
+}
+function tail(text: string, limit: number): string {
+  return text.length <= limit ? text : `[${text.length - limit} earlier characters omitted]\n${text.slice(-limit)}`
+}

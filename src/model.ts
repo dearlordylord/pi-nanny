@@ -36,6 +36,18 @@ export const TerminalInstance = Schema.Struct({
   identity: VerifiedProcessIdentity
 })
 export type TerminalInstance = typeof TerminalInstance.Type
+export const DaemonEndpoint = Schema.Struct({
+  socketPath: Schema.String.check(Schema.isPattern(/^\//u)),
+  containerId: Schema.optional(ContainerId)
+})
+export type DaemonEndpoint = typeof DaemonEndpoint.Type
+export const DaemonThread = Schema.Struct({
+  id: InstanceId,
+  kind: Schema.Literal("codex"),
+  daemon: DaemonEndpoint,
+  threadId: Schema.String.check(Schema.isPattern(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u))
+})
+export type DaemonThread = typeof DaemonThread.Type
 export const RegisteredInstance = TerminalInstance
 export type RegisteredInstance = typeof RegisteredInstance.Type
 export const Attribution = Schema.Struct({
