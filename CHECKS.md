@@ -10,7 +10,7 @@ pnpm probe:lifecycle
 
 [package.json](package.json) owns the check commands. [The workflow](.github/workflows/check.yml) owns CI configuration. Do not bypass a failing restriction.
 
-For changes to shared-daemon workers, also run the qualification against the installed Codex. It starts its own daemon and a local model, and records [a receipt](research/evidence/codex-daemon-native.json). With `--container` it runs the daemon and the worker in that running container, which needs Codex and Node.js:
+For changes to shared-daemon workers, also run the qualification against the installed Codex. It starts its own daemon and a local model, and records [a receipt](research/evidence/codex-daemon-native.json). With `--container` it runs the daemon and the worker in that running container, which needs Codex, Node.js, `pgrep`, `tar`, and a route to the Mac through `host.docker.internal`:
 
 ```sh
 pnpm probe:daemon

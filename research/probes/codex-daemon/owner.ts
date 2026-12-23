@@ -95,6 +95,8 @@ export const connectOwner = Effect.fn("connectOwner")(function* (
     question: (turnId: string) => received("question", Question, (frame) => frame.params.turnId === turnId),
     answer: (id: number, result: object) => send({ id, result }),
     interrupt: (threadId: string, turnId: string) => request("turn/interrupt", { threadId, turnId }, Schema.Unknown),
+    revert: (threadId: string, beforeTurnId: string) =>
+      request("thread/revert", { threadId, beforeTurnId }, Schema.Unknown),
     resume: (threadId: string) => request("thread/resume", { threadId }, Schema.Unknown)
   }
 })

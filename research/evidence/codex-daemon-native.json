@@ -5,6 +5,7 @@
     "two workers enroll themselves from their own threads",
     "a completed turn is reported once, under its own worker",
     "capture shows the final message and the command",
+    "removing the newest turn does not report the one before it again",
     "a failed and an interrupted turn are reported as such",
     "approval and user input pause a turn without a report",
     "turns that end together are each handed off or visibly failed",
@@ -24,6 +25,6 @@
       "result": "HandedOff"
     }
   ],
-  "fixtureRequests": 22,
+  "fixtureRequests": 23,
   "externalModelRequests": 0
 }

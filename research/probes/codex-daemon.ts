@@ -105,6 +105,18 @@ const qualify = Effect.fn("qualify")(function* (host: Host) {
     captures("a", threads.a, "evidence-42", "exit 0", "agentMessage: the command finished")
   )
   yield* scenario(
+    "removing the newest turn does not report the one before it again",
+    Effect.gen(function* () {
+      // Codex records start times in whole seconds.
+      yield* Effect.sleep("1 second")
+      const removed = yield* first.startTurn(threads.a, say)
+      yield* nanny.receives("a", "completed")
+      yield* first.revert(threads.a, removed)
+      yield* Effect.sleep(quiet)
+      yield* nanny.nothingMore
+    })
+  )
+  yield* scenario(
     "a failed and an interrupted turn are reported as such",
     Effect.gen(function* () {
       yield* turn(first, threads.a, { _tag: "Fail" }, "failed")
@@ -168,9 +180,10 @@ const qualify = Effect.fn("qualify")(function* (host: Host) {
         handedOff.map(({ id }) => `${id} completed`)
       )
       yield* expectEqual("enters", writes.filter((text) => text === "enter").length, handedOff.length)
+      yield* expectEqual("a handoff", handedOff.length > 0, true)
       yield* expectEqual(
-        "unknown handoffs",
-        results.filter((result) => result._tag === "Unknown"),
+        "other failures",
+        results.filter((result) => result._tag !== "HandedOff" && result.message !== "Target already has a writer"),
         []
       )
       return results.map(({ _tag, message }) => ({ result: _tag, ...(message === undefined ? {} : { message }) }))
