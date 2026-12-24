@@ -57,11 +57,14 @@ export function dismissed(model: Model, id: string, route: (participant: Partici
   const own = lookup(model.sources, id)
   if (own === undefined) return model
   const reviewer = own.binding?.target.id
+  const place = route(own.instance)
+  // Observed threads have no route, which does not put them in the same place.
+  const samePlace = (instance: Participant) => place !== undefined && route(instance) === place
   const predecessor = ([key, { binding, instance, registration }]: readonly [string, SourceState]) =>
     key === registration &&
     (reviewer === undefined
       ? instance.id === id
-      : binding?.target.id === reviewer && (instance.id === id || route(instance) === route(own.instance)))
+      : binding?.target.id === reviewer && (instance.id === id || samePlace(instance)))
   const kept = Object.entries(model.sources).filter((entry) => !predecessor(entry))
   return replaced({ ...model, sources: Object.fromEntries(kept) }, id, detached(own))
 }

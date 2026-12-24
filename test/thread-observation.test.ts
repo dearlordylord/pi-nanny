@@ -190,3 +190,22 @@ virtualTest(
     assert.equal(pastes().length, 1)
   })
 )
+virtualTest(
+  "detaching one observed thread keeps the pending loss of another under the same reviewer",
+  Effect.gen(function* () {
+    const { control, pastes, reviewerTurn, service } = yield* setup
+    const unrelated = observedThread("unrelated")
+    yield* service.register(unrelated)
+    yield* service.controller.attach(unrelated.id, reviewer.id)
+    yield* Effect.sync(() => reviewerTurn("working", "1"))
+    // While the App Server is away, another agent takes the ID of the first thread. Neither thread has a route.
+    control.up = false
+    yield* service.register({ ...reviewer, id: worker.id, address: { ...reviewer.address, blockId: "block:taker" } })
+    yield* service.controller.detach(unrelated.id)
+    yield* Effect.sync(() => reviewerTurn("done", "2"))
+    yield* Effect.sleep("20 seconds")
+    assert.equal(pastes().length, 1)
+    assert.match(pastes()[0]?.text ?? "", /\[nanny codex-thread-chosen\] .*took this worker's place/u)
+  }),
+  "50 millis"
+)

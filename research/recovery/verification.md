@@ -2,14 +2,16 @@
 
 Machine: macOS ARM64, Rex 1.0.1, Docker, Bun 1.3.14. Agent versions are listed [below](#agent-versions). The probes use scripted agents and disposable resources, and call no model. `probe:thread` and `real-codex.mjs` run the real Codex against a local model fixture. [Live trials](#live-trials-with-real-agents) are separate.
 
+The table shows the latest run of each command. [Earlier runs](#history-of-probe-runs), including failed ones, are listed at the end. After the final detach fix, the reviewer reran all 10 thread observation tests, rebuilt both ARM64 packages, verified the manifest and reran all 9 App Server checks on Codex 0.180.0. All passed. The other integration probes last ran before the change to one condition in `dismissed` in [controller-state.ts](../../src/controller-state.ts), which concerns only threads without a delivery route and is covered by [thread-observation.test.ts](../../test/thread-observation.test.ts). `probe:process` last ran at 18:08, before the change to Codex footer recognition.
+
 | Command | Result | Establishes |
 | --- | --- | --- |
-| `pnpm check` | Passed, 276 tests | Types, lint, restrictions, complexity, cycles, duplication, behavior |
+| `pnpm check` | Passed, 277 tests | Types, lint, restrictions, complexity, cycles, duplication, behavior |
 | `pnpm build`, `pnpm package`, `pnpm package:verify` | Passed | Node build; macOS ARM64 and Linux ARM64 executables with verified digests |
 | `pnpm probe:lifecycle` | Passed | Pi 0.85.1 extension events |
-| `pnpm probe:docker` | 16 of 16 in 2 of 3 runs; the third met a Docker virtual machine too slow for its 15-second limit | One command from a host reviewer to a direct Codex pane in Docker, review, continuation, drafts, moved panes, controller restart, completion, npm Claude Code, repeated `SessionStart` before a stop, after it and after detach |
-| `pnpm probe:native` | 7 of 7 | Host pairs in both directions, restart, a notice overtaken by the reviewer's own turn, closed pane |
-| `pnpm probe:linux` | 7 of 7 | The native pair on Debian with the official Rex Linux server |
+| `pnpm probe:docker` | 20 of 20 | One command from a host reviewer to a direct Codex pane in Docker, review, continuation, drafts, moved panes, controller restart, completion, npm Claude Code, repeated `SessionStart` before a stop, after it and after detach; one notice each for an agent killed in its container, a killed Docker client, a stopped container and a removed one |
+| `pnpm probe:native` | 12 of 12 | Host pairs in both directions, restart, a killed controller restored by a guard, a notice overtaken by the reviewer's own turn, a pause of Rex that is not a loss, one notice each for a closed pane and a killed worker, none after detach |
+| `pnpm probe:linux` | 12 of 12 | The native pair on Debian with the official Rex Linux server |
 | `pnpm probe:process` | 8 of 8 | Hook and controller identify the same real process under long, spaced and non-ASCII paths, with `COLUMNS=80` and different locales and time zones, on macOS and Linux |
 | `pnpm probe:thread` | 9 of 9 | Passive observation of a real App Server: two owners, failure, approval, restart, refused continuation |
 
@@ -95,3 +97,27 @@ A model call from inside a disposable container. The test environment has no sig
 - Recovery of a killed controller when no `nanny guard` runs.
 - Approval waits of a thread that is only observed.
 - A conversation change before the first `SessionStart` of a worker that was enrolled without a conversation ID.
+
+## History of probe runs
+
+All runs are from December 23, 2026. Counts are passed checks. The number of checks grew with the scenarios. The table covers runs whose logs were kept.
+
+| Probe | Runs, in order |
+| --- | --- |
+| `probe:docker` | 16, 16, 16, **7**, 16, **9**, **4**, 16, 16, then with 20 checks 20, 20, 20 |
+| `probe:native` | 6, 6, 7, 7, 11, 12, 12, 12 |
+| `probe:linux` | 6, 6, 7, 11, 12, 12 |
+| `real-codex.mjs`, 0.179.0 | 19, 19, 19, 19, 19 |
+| `real-codex.mjs`, 0.180.0 | 19, **18**, **0**, **0**, 19, 19 |
+| `real-codex-host.mjs`, 0.180.0 | **2**, **2**, 8, 8, 8 |
+
+The runs in bold failed:
+
+- Docker, 7 checks (14:08): timed out waiting for the second notice. It fits the reviewer turn that overtakes a notice, see [missed notices](#missed-notices). This is not proven, because the run kept no controller state.
+- Docker, 9 checks (14:54): timed out waiting for the fourth notice. The stop waited as `deferred` while every identity check read a Docker timeout as an empty answer. This is the second defect under missed notices.
+- Docker, 4 checks (15:23): one Docker call exceeded its limit of 15 seconds on a saturated virtual machine. It says nothing about RoboNanny.
+- Codex 0.180.0 in Docker, 18 checks (19:08): the probe typed a command at the moment a notice was typed into the same prompt. This is inferred from the controller's state. The probe detaches each worker first.
+- Codex 0.180.0 in Docker, twice 0 checks (19:15): the npm download inside the container exceeded three minutes.
+- Codex 0.180.0 on the host, twice 2 checks (18:46, 18:49): the footer of Codex wrapped at 80 columns and the prompt was not recognized. This was a defect of RoboNanny, covered by [receiver.test.ts](../../test/receiver.test.ts).
+
+One run of `real-codex.mjs` with 0.179.0 passed its 19 checks and exited with an error, because Docker had not finished removing the container. An early version of that probe reported 15 of 19 with 0.179.0: RoboNanny did not recognize a conversation without a title, a configured effort, a title with a middle dot, and a pasted notice. Its log was not kept.
