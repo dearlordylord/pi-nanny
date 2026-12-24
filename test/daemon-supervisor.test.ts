@@ -1,12 +1,13 @@
 import assert from "node:assert/strict"
 import { Effect } from "effect"
-import type { DaemonThread, TerminalInstance } from "../src/model.js"
+import type { DaemonThread, Outcome, RegisteredInstance } from "../src/model.js"
+import { notification } from "../src/notification.js"
 import { active, idle, turn } from "./daemon-fixture.js"
 import { assertFailure, daemonTest, other, pass, settle, setup, supervisor, worker } from "./daemon-setup.js"
 
 const chief: DaemonThread = { ...worker, id: "chief", threadId: "01a2a3b9-0000-7273-8aeb-000000000009" }
-const notice = (id: string, outcome = "completed") =>
-  `[nanny ${id}] Source stopped (${outcome}); task success is not implied. Read: nanny capture ${id}`
+const notice = (worker: string, outcome: Outcome = "completed") =>
+  notification({ worker, outcome, goal: undefined, continues: false })
 
 const supervised = Effect.gen(function* () {
   const { daemon, rex, service } = yield* setup()
@@ -23,13 +24,17 @@ const supervised = Effect.gen(function* () {
     service,
     status,
     result: Effect.map(status(), ({ result }) => result),
+    // Deferred while the thread is busy, or sent and not yet seen in the conversation.
+    waiting: Effect.map(status(), (now) => now.deferred !== undefined || now.lastAttempt?.result._tag === "Attached"),
     attempt: Effect.map(status(), ({ lastAttempt }) => lastAttempt?.result),
     texts: () => daemon.texts(chief.threadId),
     stop: (thread = worker, id = "w1") =>
       Effect.andThen(daemon.publish(thread.threadId, idle, turn(id, "completed")), settle),
     busy: (activeFlags: readonly string[] = []) =>
       daemon.store(chief.threadId, { type: "active", activeFlags }, turn("c2", "inProgress")),
-    end: (status: "completed" | "interrupted") => daemon.end(chief.threadId, status),
+    // Codex announces the end of a turn to every client.
+    end: (status: "completed" | "interrupted") =>
+      Effect.andThen(daemon.end(chief.threadId, status), daemon.hint(chief.threadId)),
     terminalWrites: () => rex.requests.length
   }
 })
@@ -58,12 +63,11 @@ for (const { flags, name } of [
   daemonTest(
     `a notice waits through ${name} and then arrives once`,
     Effect.gen(function* () {
-      const { busy, daemon, end, result, status, stop, texts } = yield* supervised
+      const { busy, daemon, end, result, stop, texts, waiting } = yield* supervised
       yield* busy(flags)
       yield* stop()
       yield* pass(4000000, 2000)
-      assert.deepEqual(yield* result, { _tag: "Waiting" })
-      assert.deepEqual((yield* status()).lastAttempt?.result, { _tag: "Waiting" })
+      assert.ok(yield* waiting)
       assert.equal(daemon.starts.length, 0)
       yield* end("completed")
       yield* pass(3000)
@@ -77,13 +81,13 @@ for (const ending of ["completed", "interrupted"] as const) {
   daemonTest(
     `a notice that joined a turn which then ${ending} arrives once`,
     Effect.gen(function* () {
-      const { busy, daemon, end, result, stop, texts } = yield* supervised
+      const { busy, daemon, end, result, stop, texts, waiting } = yield* supervised
       daemon.intake.before = busy()
       yield* stop()
       yield* pass(60000, 500)
       assert.equal(daemon.starts.length, 1)
       assert.deepEqual(texts(), [])
-      assert.deepEqual(yield* result, { _tag: "Waiting" })
+      assert.ok(yield* waiting)
       daemon.intake.before = Effect.void
       yield* end(ending)
       yield* pass(10000)
@@ -104,13 +108,13 @@ for (const { arrived, blocked, name } of [
   daemonTest(
     `a notice whose reply was lost ${name}`,
     Effect.gen(function* () {
-      const { daemon, end, result, stop, texts } = yield* supervised
+      const { daemon, end, result, stop, texts, waiting } = yield* supervised
       daemon.intake.losesReply = true
       daemon.intake.blocked = blocked
       yield* stop()
       daemon.network.cut.add(chief.threadId)
       yield* pass(30000, 100)
-      assert.deepEqual(yield* result, { _tag: "Waiting" })
+      assert.ok(yield* waiting)
       daemon.network.cut.clear()
       daemon.intake.blocked = false
       yield* end("completed")
@@ -142,7 +146,7 @@ for (const cut of ["both threads", "the supervisor", "the worker"]) {
   daemonTest(
     `a waiting notice survives a long outage of ${cut}`,
     Effect.gen(function* () {
-      const { busy, daemon, end, result, stop, texts } = yield* supervised
+      const { busy, daemon, end, result, stop, texts, waiting } = yield* supervised
       yield* busy()
       yield* stop()
       if (cut !== "the worker") daemon.network.cut.add(chief.threadId)
@@ -151,7 +155,7 @@ for (const cut of ["both threads", "the supervisor", "the worker"]) {
       yield* end("completed")
       yield* pass(60000, 100)
       assert.deepEqual(texts(), [])
-      assert.deepEqual(yield* result, { _tag: "Waiting" })
+      assert.ok(yield* waiting)
       daemon.network.cut.clear()
       yield* pass(10000)
       assert.deepEqual(texts(), [notice("worker")])
@@ -183,7 +187,7 @@ for (const change of ["resume", "detach", "remove", "re-register", "supervisor r
   daemonTest(
     `${change} cancels a waiting notice`,
     Effect.gen(function* () {
-      const { attempt, busy, daemon, end, result, service, stop, texts } = yield* supervised
+      const { busy, daemon, end, result, service, status, stop, texts } = yield* supervised
       yield* busy()
       yield* stop()
       yield* pass(3000)
@@ -195,8 +199,11 @@ for (const change of ["resume", "detach", "remove", "re-register", "supervisor r
       else yield* service.register(chief)
       yield* pass(1000)
       if (change === "remove") yield* assertFailure(result, /Unknown registration/)
-      else assert.deepEqual(yield* result, { _tag: change === "resume" ? "Attached" : "Detached" })
-      if (!["remove", "re-register"].includes(change)) assert.deepEqual(yield* attempt, { _tag: "Attached" })
+      else {
+        const now = yield* status()
+        assert.equal(now.deferred, undefined)
+        if (change !== "resume") assert.equal(now.result._tag, "Detached")
+      }
       yield* end("completed")
       yield* pass(10000)
       assert.deepEqual(daemon.starts, [])
@@ -214,12 +221,12 @@ for (const change of ["resume", "detach", "remove", "re-register", "supervisor r
 daemonTest(
   "a new stop replaces the waiting notice of an older one",
   Effect.gen(function* () {
-    const { busy, daemon, end, result, service, stop, texts } = yield* supervised
+    const { busy, daemon, end, result, service, stop, texts, waiting } = yield* supervised
     yield* busy()
     yield* stop()
     yield* service.controller.event("worker", { type: "settled", outcome: "failed" })
     yield* pass(3000)
-    assert.deepEqual(yield* result, { _tag: "Waiting" })
+    assert.ok(yield* waiting)
     yield* end("completed")
     yield* pass(10000)
     assert.deepEqual(texts(), [notice("worker", "failed")])
@@ -235,9 +242,9 @@ daemonTest(
     yield* stop()
     yield* daemon.publish(worker.threadId, active, turn("w2", "inProgress"))
     yield* pass(1000)
-    assert.equal((yield* attempt)?._tag, "Unknown")
     yield* end("interrupted")
     yield* pass(10000)
+    assert.equal((yield* attempt)?._tag, "Unknown")
     assert.equal(daemon.starts.length, 1)
   })
 )
@@ -276,14 +283,15 @@ daemonTest(
 daemonTest(
   "a notice waits for a supervisor thread that is not loaded",
   Effect.gen(function* () {
-    const { daemon, end, result, stop, texts } = yield* supervised
+    const { daemon, end, result, stop, texts, waiting } = yield* supervised
     yield* daemon.store(chief.threadId, { type: "notLoaded" }, turn("c1", "completed"))
     yield* stop()
     yield* pass(30000)
-    assert.equal((yield* result)._tag, "Waiting")
+    assert.ok(yield* waiting)
     assert.deepEqual(daemon.starts, [])
     yield* daemon.store(chief.threadId, idle, turn("c1", "completed"))
-    yield* pass(3000)
+    // Loading a thread is not announced, so the next look at it has to notice.
+    yield* pass(16000)
     yield* end("completed")
     yield* pass(3000)
     assert.equal((yield* result)._tag, "HandedOff")
@@ -298,11 +306,11 @@ for (const { arrives, refusals } of [
   daemonTest(
     `a notice that Codex refuses ${refusals} times ${arrives ? "arrives once" : "ends with its reason"}`,
     Effect.gen(function* () {
-      const { daemon, end, result, stop, texts } = yield* supervised
+      const { daemon, end, result, stop, texts, waiting } = yield* supervised
       daemon.intake.refusals = refusals
       yield* stop()
       yield* pass(20000)
-      assert.equal((yield* result)._tag, "Waiting")
+      assert.ok(yield* waiting)
       yield* pass(100000)
       if (arrives) yield* end("completed")
       const last = yield* result
@@ -343,7 +351,7 @@ for (const detaches of [false, true]) {
       : "a worker in a terminal pane reaches a busy supervisor thread once it is free",
     Effect.gen(function* () {
       const { busy, daemon, end, service, terminalWrites, texts } = yield* supervised
-      const pane: TerminalInstance = {
+      const pane: RegisteredInstance = {
         ...supervisor,
         id: "pane",
         address: { ...supervisor.address, blockId: "block:pane" }
@@ -352,13 +360,11 @@ for (const detaches of [false, true]) {
       yield* service.controller.attach("pane", "chief")
       yield* busy()
       yield* service.controller.event("pane", { type: "stop", outcome: "completed" })
-      const waiting = yield* Effect.forkScoped(service.controller.confirm("pane", "claude", "completed"))
-      yield* settle
-      assert.equal(waiting.pollUnsafe(), undefined)
+      yield* service.controller.confirm("pane", "claude", "completed")
+      assert.equal((yield* service.controller.status("pane")).deferred?.outcome, "completed")
       if (detaches) yield* service.controller.detach("pane")
       yield* end("completed")
       yield* pass(3000)
-      assert.equal(waiting.pollUnsafe()?._tag, "Success")
       assert.deepEqual(texts(), detaches ? [] : [notice("pane")])
       assert.equal(daemon.starts.length, detaches ? 0 : 1)
       assert.equal(terminalWrites(), 0)

@@ -2,9 +2,10 @@ import { Effect } from "effect"
 import assert from "node:assert/strict"
 import { effectTest } from "./effect-test.js"
 import { normalizeEvent, rootRecord } from "../src/runtime.js"
-import { sameOrigin, waitingOutcome } from "../src/service.js"
-import type { TerminalInstance } from "../src/model.js"
-const native: TerminalInstance = {
+import { sameOrigin } from "../src/service.js"
+import { waitingOutcome } from "../src/stops.js"
+import type { RegisteredInstance } from "../src/model.js"
+const native: RegisteredInstance = {
   id: "source",
   kind: "claude",
   address: { server: "local", sessionId: "session:test", blockId: "block:test" },
@@ -26,7 +27,7 @@ effectTest(
 effectTest(
   "Docker root owner is distinct from inner process identity",
   Effect.sync(function () {
-    const docker: TerminalInstance = {
+    const docker: RegisteredInstance = {
       ...native,
       identity: {
         _tag: "Docker",
@@ -47,7 +48,7 @@ effectTest(
   "attestation child reports/removals cannot invalidate or settle root",
   Effect.sync(function () {
     assert.equal(normalizeEvent(event("program_status_removed", { ids: ["nanny-attest"] }), native), undefined)
-    assert.deepEqual(normalizeEvent(event("program_status_removed", { ids: [""] }), native), { type: "invalidate" })
+    assert.deepEqual(normalizeEvent(event("program_status_removed", { ids: [""] }), native), { type: "working" })
     assert.equal(normalizeEvent(event("program_status_changed", { id: "nanny-attest", record }), native), undefined)
     assert.equal(
       normalizeEvent(event("program_status_changed", { id: "", record: { ...record, app: "codex" } }), native),
@@ -60,7 +61,7 @@ effectTest(
   Effect.sync(function () {
     assert.deepEqual(
       normalizeEvent(event("program_status_changed", { id: "", record: { ...record, state: "working" } }), native),
-      { type: "invalidate" }
+      { type: "working" }
     )
     assert.equal(waitingOutcome("idle", false, undefined), undefined)
     assert.equal(waitingOutcome("done", true, undefined), undefined)

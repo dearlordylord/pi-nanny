@@ -3,7 +3,6 @@ import { resolve } from "node:path"
 import { stripVTControlCharacters } from "node:util"
 import { CodexDaemon, CodexDaemonLive } from "../../../src/codex-daemon.js"
 import { client, serve } from "../../../src/http.js"
-import { makeService } from "../../../src/service.js"
 import { rexFixture } from "../../../test/rex-fixture.js"
 import { eventually, expectEqual, fail } from "./check.js"
 import { mac, run } from "./host.js"
@@ -15,6 +14,7 @@ const Status = Schema.fromJsonString(
   Schema.Struct({
     result: Schema.Struct({
       instance: Schema.Struct({ threadId: Schema.String }),
+      deferred: Schema.optional(Schema.Unknown),
       candidate: Schema.optional(Schema.Struct({ outcome: Schema.String })),
       result: Schema.Struct({ _tag: Schema.String, message: Schema.optional(Schema.String) })
     })
@@ -23,14 +23,14 @@ const Status = Schema.fromJsonString(
 
 export function notice(received: string) {
   const text = stripVTControlCharacters(received)
-  const [, source, outcome] = /^\[nanny (\S+)\] Source stopped \((\w+)\).* nanny capture \1$/u.exec(text) ?? []
+  const [, source, outcome] = /^\[nanny (\S+)\] Turn ended \((\w+)\)/u.exec(text) ?? []
   return source === undefined ? text : `${source} ${outcome}`
 }
 
 /** The real controller and CLI, with a recorded terminal in place of the supervisor's pane. */
 export const makeNanny = Effect.gen(function* () {
   const rex = rexFixture({ codex: yield* CodexDaemon.pipe(Effect.provide(CodexDaemonLive)) })
-  const service = yield* makeService.pipe(Effect.provide(rex.layer))
+  const service = yield* rex.service
   const address = (yield* serve(0, service)).address()
   if (address === null || typeof address === "string") return yield* fail("The controller has no port")
   const url = `http://127.0.0.1:${address.port}`

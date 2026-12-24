@@ -2,8 +2,7 @@ import assert from "node:assert/strict"
 import { Cause, Effect } from "effect"
 import { TestClock } from "effect/testing"
 import type { CodexDaemon } from "../src/codex-daemon.js"
-import type { DaemonThread, TerminalInstance } from "../src/model.js"
-import { makeService } from "../src/service.js"
+import type { DaemonThread, RegisteredInstance } from "../src/model.js"
 import { daemonFixture } from "./daemon-fixture.js"
 import { effectTest } from "./effect-test.js"
 import { rexFixture } from "./rex-fixture.js"
@@ -15,9 +14,10 @@ export const worker: DaemonThread = {
   threadId: "01a2a3b9-0000-7273-8aeb-000000000001"
 }
 export const other: DaemonThread = { ...worker, id: "other", threadId: "01a2a3b9-0000-7273-8aeb-000000000002" }
-export const supervisor: TerminalInstance = {
+export const supervisor: RegisteredInstance = {
   id: "supervisor",
   kind: "claude",
+  stopSource: "terminal",
   address: { server: "local", sessionId: "session:test", blockId: "block:supervisor" },
   identity: { _tag: "Native", pid: 1, start: "start", executable: "/claude", tty: "tty1" }
 }
@@ -36,7 +36,7 @@ export const settle = pass(0)
 
 export function setup(
   hooks: {
-    readonly verify?: (instance: TerminalInstance) => Effect.Effect<void>
+    readonly verify?: (instance: RegisteredInstance) => Effect.Effect<void>
     readonly codex?: CodexDaemon["Service"]
   } = {}
 ) {
@@ -44,10 +44,10 @@ export function setup(
     const daemon = daemonFixture()
     const rex = rexFixture({ codex: daemon.codex, ...hooks })
     rex.statuses.set("block:supervisor", [{ state: "idle", updated_at: "0", app: "claude-code", owner: { pid: 1 } }])
-    const service = yield* Effect.provide(makeService, rex.layer)
+    const service = yield* rex.service
     const notifications = () =>
       rex.requests.flatMap(({ operation }) =>
-        operation.type === "paste" ? [/\[nanny (.*?)\] Source stopped \((.*?)\)/u.exec(operation.data)?.slice(1)] : []
+        operation.type === "paste" ? [/\[nanny (.*?)\] Turn ended \((.*?)\)/u.exec(operation.data)?.slice(1)] : []
       )
     const enters = () => rex.requests.filter(({ operation }) => operation.type === "enter").length
     yield* service.register(supervisor)

@@ -8,9 +8,8 @@ import { clientTimeout } from "./transport.js"
 const replyMargin = 1000
 const answerTimeout = clientTimeout - replyMargin
 const retryInterval = "100 millis"
-const reconnect = Schedule.min([Schedule.exponential("200 millis"), Schedule.spaced("5 seconds")]).pipe(
-  Schedule.upTo({ duration: "10 minutes" })
-)
+// However long a daemon stays away, its threads can come back.
+const reconnect = Schedule.min([Schedule.exponential("200 millis"), Schedule.spaced("5 seconds")])
 const recheckStep = 250
 const recheckMaximum = 5000
 const recheckLimit = 4
@@ -52,6 +51,8 @@ interface Report {
   readonly settled: (outcome: Outcome) => Effect.Effect<void>
 }
 export interface ThreadWatch {
+  readonly status: Effect.Effect<ThreadSnapshot["status"], DaemonError>
+  readonly snapshot: Effect.Effect<ThreadSnapshot, DaemonError>
   readonly verify: Effect.Effect<void, DaemonError>
   readonly transcript: Effect.Effect<string, DaemonError>
   readonly deliver: <E>(text: string, prepare: Effect.Effect<void, E>) => Effect.Effect<void, DaemonError | E>
@@ -152,6 +153,8 @@ export const openThread = Effect.fnUntraced(function* (thread: DaemonThread) {
       if (rest(snapshot)._tag === "Working" || last?.settled !== true || snapshot.turn.id !== last.turn.id)
         return yield* refuse("The worker has resumed")
     }),
+    status: read((current) => current.status),
+    snapshot: read((current) => current.snapshot),
     transcript: read((current) => current.transcript),
     follow: (report) =>
       ScopedRef.get(connection).pipe(

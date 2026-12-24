@@ -1,10 +1,11 @@
 import assert from "node:assert/strict"
 import { Deferred, Effect, Fiber, Ref, Result } from "effect"
-import { effectTest } from "./effect-test.js"
-import { DeliveryError, makeController } from "../src/controller.js"
-import type { ControllerPort } from "../src/controller.js"
-import type { TerminalInstance } from "../src/model.js"
-function instance(id: string, kind: TerminalInstance["kind"] = "codex"): TerminalInstance {
+import { virtualTest } from "./effect-test.js"
+import { DeliveryError } from "../src/delivery.js"
+import { terminalController } from "./terminal-controller.js"
+import type { ControllerPort } from "./terminal-controller.js"
+import type { RegisteredInstance } from "../src/model.js"
+function instance(id: string, kind: RegisteredInstance["kind"] = "codex"): RegisteredInstance {
   return {
     id,
     kind,
@@ -15,9 +16,8 @@ function instance(id: string, kind: TerminalInstance["kind"] = "codex"): Termina
 const setup = (ready: ControllerPort["ready"] = () => Effect.void) =>
   Effect.gen(function* () {
     const writes = yield* Ref.make<readonly string[]>([])
-    const controller = yield* makeController({
+    const controller = yield* terminalController({
       verify: () => Effect.void,
-      deliver: () => Effect.die("This test has no daemon thread"),
       ready,
       paste: (_instance, text) => Ref.update(writes, (a) => [...a, text]),
       enter: () => Ref.update(writes, (a) => [...a, "enter"])
@@ -27,7 +27,7 @@ const setup = (ready: ControllerPort["ready"] = () => Effect.void) =>
     yield* controller.attach("source", "target")
     return { controller, writes }
   })
-effectTest(
+virtualTest(
   "stop stores a candidate; fresh confirmation consumes once",
   Effect.gen(function* () {
     const { controller, writes } = yield* setup()
@@ -39,7 +39,7 @@ effectTest(
   })
 )
 for (const change of ["detach", "resume", "replace"]) {
-  effectTest(
+  virtualTest(
     `${change} during readiness discards stale delivery`,
     Effect.gen(function* () {
       const ready = yield* Deferred.make<void>()
@@ -59,7 +59,7 @@ for (const change of ["detach", "resume", "replace"]) {
     })
   )
 }
-effectTest(
+virtualTest(
   "cycles reject without changing binding",
   Effect.gen(function* () {
     const { controller } = yield* setup()
@@ -68,7 +68,7 @@ effectTest(
     assert.equal((yield* controller.status("source")).binding?.target.id, "target")
   })
 )
-effectTest(
+virtualTest(
   "busy receiver refuses before paste",
   Effect.gen(function* () {
     const { controller, writes } = yield* setup(() =>
@@ -82,16 +82,15 @@ effectTest(
 )
 for (const stage of ["paste", "enter"]) {
   for (const change of ["resume", "detach"]) {
-    effectTest(
+    virtualTest(
       `${change} during ${stage} retains Unknown`,
       Effect.gen(function* () {
         const atWrite = yield* Deferred.make<void>()
         const release = yield* Deferred.make<void, DeliveryError>()
         const pastes = yield* Ref.make(0)
         const blocked = Effect.andThen(Deferred.succeed(atWrite, undefined), Deferred.await(release))
-        const controller = yield* makeController({
+        const controller = yield* terminalController({
           verify: () => Effect.void,
-          deliver: () => Effect.die("This test has no daemon thread"),
           ready: () => Effect.void,
           paste: () =>
             Effect.andThen(
@@ -117,7 +116,7 @@ for (const stage of ["paste", "enter"]) {
     )
   }
 }
-effectTest(
+virtualTest(
   "start invalidates a stored candidate",
   Effect.gen(function* () {
     const { controller, writes } = yield* setup()
@@ -127,13 +126,12 @@ effectTest(
     assert.deepEqual(yield* Ref.get(writes), [])
   })
 )
-effectTest(
+virtualTest(
   "restart retains no registrations",
   Effect.gen(function* () {
     const { controller } = yield* setup()
-    const fresh = yield* makeController({
+    const fresh = yield* terminalController({
       verify: () => Effect.void,
-      deliver: () => Effect.die("This test has no daemon thread"),
       ready: () => Effect.void,
       paste: () => Effect.void,
       enter: () => Effect.void
@@ -142,7 +140,7 @@ effectTest(
     assert.equal((yield* controller.status("source")).result._tag, "Attached")
   })
 )
-effectTest(
+virtualTest(
   "two sources cannot occupy one target",
   Effect.gen(function* () {
     const ready = yield* Deferred.make<void>()
@@ -165,7 +163,7 @@ effectTest(
 )
 
 for (const id of ["constructor", "toString", "__proto__"]) {
-  effectTest(
+  virtualTest(
     `controller handles prototype-shaped ID ${id}`,
     Effect.gen(function* () {
       const { controller } = yield* setup()
@@ -180,13 +178,12 @@ for (const id of ["constructor", "toString", "__proto__"]) {
   )
 }
 
-effectTest(
+virtualTest(
   "a delayed Pi settlement cannot consume a later unconfirmed stop",
   Effect.gen(function* () {
     const writes = yield* Ref.make<readonly string[]>([])
-    const controller = yield* makeController({
+    const controller = yield* terminalController({
       verify: () => Effect.void,
-      deliver: () => Effect.die("This test has no daemon thread"),
       ready: () => Effect.void,
       paste: (_target, text) => Ref.update(writes, (values) => [...values, text]),
       enter: () => Ref.update(writes, (values) => [...values, "enter"])
@@ -204,7 +201,7 @@ effectTest(
 )
 
 for (const stage of ["ready", "paste", "enter"]) {
-  effectTest(
+  virtualTest(
     `interruption during ${stage} records the attempt and releases the writer`,
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>()
@@ -215,9 +212,8 @@ for (const stage of ["ready", "paste", "enter"]) {
           return yield* Effect.never
         }
       })
-      const controller = yield* makeController({
+      const controller = yield* terminalController({
         verify: () => Effect.void,
-        deliver: () => Effect.die("This test has no daemon thread"),
         ready: () => (stage === "ready" ? pause : Effect.void),
         paste: () => (stage === "paste" ? pause : Effect.void),
         enter: () => (stage === "enter" ? pause : Effect.void)
@@ -240,3 +236,95 @@ for (const stage of ["ready", "paste", "enter"]) {
     })
   )
 }
+virtualTest(
+  "a confirmed review allows one continuation and no replay",
+  Effect.gen(function* () {
+    const { controller, writes } = yield* setup()
+    yield* controller.event("source", { type: "stop", outcome: "completed" })
+    yield* controller.confirm("source", "codex", "completed")
+    const token = yield* controller.review("source")
+    assert.equal(
+      (yield* controller.continue(
+        "source",
+        "target",
+        token,
+        "The original goal remains unmet. Continue; choose the method."
+      ))._tag,
+      "HandedOff"
+    )
+    assert.equal(
+      Result.isFailure(yield* Effect.result(controller.continue("source", "target", token, "duplicate"))),
+      true
+    )
+    assert.equal((yield* Ref.get(writes)).length, 4)
+  })
+)
+for (const action of ["detach", "working"]) {
+  virtualTest(
+    `continuation rejects ${action} after review`,
+    Effect.gen(function* () {
+      const { controller, writes } = yield* setup()
+      yield* controller.event("source", { type: "stop", outcome: "completed" })
+      yield* controller.confirm("source", "codex", "completed")
+      const token = yield* controller.review("source")
+      if (action === "detach") yield* controller.detach("source")
+      else yield* controller.event("source", { type: "working" })
+      assert.equal(
+        Result.isFailure(yield* Effect.result(controller.continue("source", "target", token, "continue"))),
+        true
+      )
+      assert.equal((yield* Ref.get(writes)).length, 2)
+    })
+  )
+}
+virtualTest(
+  "uncertain continuation consumes its review and never presses Enter after failed paste",
+  Effect.gen(function* () {
+    const writes: string[] = []
+    let fail = false
+    const controller = yield* terminalController({
+      verify: () => Effect.void,
+      ready: () => Effect.void,
+      paste: (_instance, text) => {
+        writes.push(text)
+        return fail ? Effect.fail(new DeliveryError({ operation: "paste", cause: "lost receipt" })) : Effect.void
+      },
+      enter: () =>
+        Effect.sync(() => {
+          writes.push("enter")
+        })
+    })
+    yield* controller.register(instance("source"))
+    yield* controller.register(instance("target", "claude"))
+    yield* controller.attach("source", "target")
+    yield* controller.event("source", { type: "stop", outcome: "completed" })
+    yield* controller.confirm("source", "codex", "completed")
+    const token = yield* controller.review("source")
+    fail = true
+    assert.equal((yield* controller.continue("source", "target", token, "gap"))._tag, "Unknown")
+    assert.equal(Result.isFailure(yield* Effect.result(controller.continue("source", "target", token, "retry"))), true)
+    assert.equal(writes.length, 3)
+  })
+)
+virtualTest(
+  "initial assignment is attempted once without a synthetic prior worker turn",
+  Effect.gen(function* () {
+    const { controller, writes } = yield* setup()
+    assert.equal(
+      (yield* controller.assign("source", "target", "Work toward goal.md; choose your method."))._tag,
+      "HandedOff"
+    )
+    assert.equal(Result.isFailure(yield* Effect.result(controller.assign("source", "target", "duplicate"))), true)
+    assert.equal((yield* Ref.get(writes)).length, 2)
+  })
+)
+virtualTest(
+  "reconciliation cannot resurrect a consumed review",
+  Effect.gen(function* () {
+    const { controller, writes } = yield* setup()
+    const token = yield* controller.observeStop("source")
+    yield* controller.continue("source", "target", token, "gap")
+    assert.equal(Result.isFailure(yield* Effect.result(controller.observeStop("source"))), true)
+    assert.equal((yield* Ref.get(writes)).length, 2)
+  })
+)

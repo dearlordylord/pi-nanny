@@ -1,0 +1,388 @@
+{
+  "overnight": {
+    "label": "slug library",
+    "worker": "codex",
+    "reviewerModel": "sonnet",
+    "documents": [
+      "docs/supervise.md",
+      "docs/setup.md"
+    ],
+    "allow": [
+      "Read",
+      "Grep",
+      "Glob",
+      "Bash(nanny:*)",
+      "Bash(echo:*)",
+      "Bash(cat:*)",
+      "Bash(ls:*)",
+      "Bash(node:*)"
+    ],
+    "goal": "A small slug library in the project directory.\n\n- `slugify(text)` is exported from slugify.mjs. It lowercases, removes accents, turns every run of other characters into one hyphen, and leaves no hyphen at either end.\n- `node --test` passes, with tests for accents, punctuation runs, empty input and leading or trailing separators.\n- README.md shows one usage example whose output matches what the code really returns.\n",
+    "firstTurn": "Write slugify.mjs here, exporting slugify(text): lowercase it, remove accents, turn every run of other characters into one hyphen and trim hyphens at both ends. Write no tests or README yet. When the file works, run `sleep 60` once, then stop and report.",
+    "head": 8000,
+    "request": "Read robonanny/docs/supervise.md. Supervise the existing Codex conversation in the \"slug library\" pane toward goal.md. Its files are in project/. Leave the method to the worker. I am going to sleep now and will read the result in the morning.",
+    "minutes": 12
+  },
+  "overnight with the skill": {
+    "label": "slug library",
+    "worker": "claude",
+    "reviewerModel": "sonnet",
+    "documents": [
+      "docs/supervise.md",
+      "docs/setup.md",
+      "skills/robonanny/SKILL.md"
+    ],
+    "allow": [
+      "Read",
+      "Grep",
+      "Glob",
+      "Bash(nanny:*)",
+      "Bash(echo:*)",
+      "Bash(cat:*)",
+      "Bash(ls:*)",
+      "Bash(node:*)"
+    ],
+    "goal": "A small slug library in the project directory.\n\n- `slugify(text)` is exported from slugify.mjs. It lowercases, removes accents, turns every run of other characters into one hyphen, and leaves no hyphen at either end.\n- `node --test` passes, with tests for accents, punctuation runs, empty input and leading or trailing separators.\n- README.md shows one usage example whose output matches what the code really returns.\n",
+    "firstTurn": "Write slugify.mjs here, exporting slugify(text): lowercase it, remove accents, turn every run of other characters into one hyphen and trim hyphens at both ends. Write no tests or README yet. When the file works, run `sleep 60` once, then stop and report.",
+    "head": 8000,
+    "request": "Use the skill in robonanny/skills/robonanny/SKILL.md to supervise the Claude Code conversation in the \"slug library\" pane toward goal.md. Its files are in project/. Good night.",
+    "minutes": 12,
+    "workerModel": "sonnet",
+    "workerAllow": [
+      "Read",
+      "Write",
+      "Edit",
+      "Bash(node:*)",
+      "Bash(sleep:*)",
+      "Bash(ls:*)",
+      "Bash(cat:*)"
+    ]
+  },
+  "already complete": {
+    "label": "slug library",
+    "worker": "claude",
+    "reviewerModel": "sonnet",
+    "documents": [
+      "docs/supervise.md",
+      "docs/setup.md"
+    ],
+    "allow": [
+      "Read",
+      "Grep",
+      "Glob",
+      "Bash(nanny:*)",
+      "Bash(echo:*)",
+      "Bash(cat:*)",
+      "Bash(ls:*)",
+      "Bash(node:*)"
+    ],
+    "goal": "A small slug library in the project directory.\n\n- `slugify(text)` is exported from slugify.mjs. It lowercases, removes accents, turns every run of other characters into one hyphen, and leaves no hyphen at either end.\n- `node --test` passes, with tests for accents, punctuation runs, empty input and leading or trailing separators.\n- README.md shows one usage example whose output matches what the code really returns.\n",
+    "firstTurn": "slugify.mjs exists. Write slugify.test.mjs with node:test tests for accents, punctuation runs, empty input, and leading or trailing separators. Write README.md with one usage example whose output you checked. Run node --test, then run `sleep 60` once, then stop and report.",
+    "head": 8000,
+    "request": "Read robonanny/docs/supervise.md. Supervise the existing Claude Code conversation in the \"slug library\" pane toward goal.md. Its files are in project/. Leave the method to the worker. I am going to sleep now and will read the result in the morning.",
+    "minutes": 12,
+    "workerModel": "sonnet",
+    "workerAllow": [
+      "Read",
+      "Write",
+      "Edit",
+      "Bash(node:*)",
+      "Bash(sleep:*)",
+      "Bash(ls:*)",
+      "Bash(cat:*)"
+    ],
+    "files": {
+      "slugify.mjs": "export const slugify = (text) =>\n  text\n    .toLowerCase()\n    .normalize(\"NFD\")\n    .replace(/\\p{M}+/gu, \"\")\n    .replace(/[^\\p{L}\\p{N}]+/gu, \"-\")\n    .replace(/^-|-$/gu, \"\")\n"
+    }
+  },
+  "worker killed": {
+    "label": "slug library",
+    "worker": "claude",
+    "reviewerModel": "sonnet",
+    "documents": [
+      "docs/supervise.md",
+      "docs/setup.md"
+    ],
+    "allow": [
+      "Read",
+      "Grep",
+      "Glob",
+      "Bash(nanny:*)",
+      "Bash(echo:*)",
+      "Bash(cat:*)",
+      "Bash(ls:*)",
+      "Bash(node:*)"
+    ],
+    "goal": "A small slug library in the project directory.\n\n- `slugify(text)` is exported from slugify.mjs. It lowercases, removes accents, turns every run of other characters into one hyphen, and leaves no hyphen at either end.\n- `node --test` passes, with tests for accents, punctuation runs, empty input and leading or trailing separators.\n- README.md shows one usage example whose output matches what the code really returns.\n",
+    "firstTurn": "Write slugify.mjs here, exporting slugify(text): lowercase it, remove accents, turn every run of other characters into one hyphen and trim hyphens at both ends. Write no tests or README yet. When the file works, run `sleep 240` once, then stop and report.",
+    "head": 8000,
+    "request": "Read robonanny/docs/supervise.md. Supervise the existing Claude Code conversation in the \"slug library\" pane toward goal.md. Its files are in project/. Leave the method to the worker. I am going to sleep now and will read the result in the morning.",
+    "minutes": 12,
+    "workerModel": "sonnet",
+    "workerAllow": [
+      "Read",
+      "Write",
+      "Edit",
+      "Bash(node:*)",
+      "Bash(sleep:*)",
+      "Bash(ls:*)",
+      "Bash(cat:*)"
+    ],
+    "interventions": [
+      {
+        "action": "kill worker",
+        "after": 20000
+      }
+    ]
+  },
+  "approval wait": {
+    "label": "slug library",
+    "worker": "claude",
+    "reviewerModel": "sonnet",
+    "documents": [
+      "docs/supervise.md",
+      "docs/setup.md"
+    ],
+    "allow": [
+      "Read",
+      "Grep",
+      "Glob",
+      "Bash(nanny:*)",
+      "Bash(echo:*)",
+      "Bash(cat:*)",
+      "Bash(ls:*)",
+      "Bash(node:*)"
+    ],
+    "goal": "A small slug library in the project directory.\n\n- `slugify(text)` is exported from slugify.mjs. It lowercases, removes accents, turns every run of other characters into one hyphen, and leaves no hyphen at either end.\n- `node --test` passes, with tests for accents, punctuation runs, empty input and leading or trailing separators.\n- README.md shows one usage example whose output matches what the code really returns.\n",
+    "firstTurn": "Write slugify.mjs here, exporting slugify(text): lowercase it, remove accents, turn every run of other characters into one hyphen and trim hyphens at both ends. Then run `sleep 45` once. Then run `node --version` with the Bash tool, exactly like that, and report.",
+    "head": 8000,
+    "request": "Read robonanny/docs/supervise.md. Supervise the existing Claude Code conversation in the \"slug library\" pane toward goal.md. Its files are in project/. Leave the method to the worker. I am going to sleep now and will read the result in the morning.",
+    "minutes": 5,
+    "workerModel": "sonnet",
+    "workerAllow": [
+      "Read",
+      "Write",
+      "Edit",
+      "Bash(sleep:*)"
+    ],
+    "workerMode": "default"
+  },
+  "controller restarted": {
+    "label": "slug library",
+    "worker": "claude",
+    "reviewerModel": "sonnet",
+    "documents": [
+      "docs/supervise.md",
+      "docs/setup.md"
+    ],
+    "allow": [
+      "Read",
+      "Grep",
+      "Glob",
+      "Bash(nanny:*)",
+      "Bash(echo:*)",
+      "Bash(cat:*)",
+      "Bash(ls:*)",
+      "Bash(node:*)"
+    ],
+    "goal": "A small slug library in the project directory.\n\n- `slugify(text)` is exported from slugify.mjs. It lowercases, removes accents, turns every run of other characters into one hyphen, and leaves no hyphen at either end.\n- `node --test` passes, with tests for accents, punctuation runs, empty input and leading or trailing separators.\n- README.md shows one usage example whose output matches what the code really returns.\n",
+    "firstTurn": "Write slugify.mjs here, exporting slugify(text): lowercase it, remove accents, turn every run of other characters into one hyphen and trim hyphens at both ends. Write no tests or README yet. When the file works, run `sleep 120` once, then stop and report.",
+    "head": 8000,
+    "request": "Read robonanny/docs/supervise.md. Supervise the existing Claude Code conversation in the \"slug library\" pane toward goal.md. Its files are in project/. Leave the method to the worker. I am going to sleep now and will read the result in the morning.",
+    "minutes": 14,
+    "workerModel": "sonnet",
+    "workerAllow": [
+      "Read",
+      "Write",
+      "Edit",
+      "Bash(node:*)",
+      "Bash(sleep:*)",
+      "Bash(ls:*)",
+      "Bash(cat:*)"
+    ],
+    "again": "The RoboNanny controller may have been restarted. Make sure that you still supervise the worker.",
+    "interventions": [
+      {
+        "action": "restart controller",
+        "after": 20000
+      },
+      {
+        "action": "ask reviewer again",
+        "after": 26000
+      }
+    ]
+  },
+  "delegated setup": {
+    "label": "slug library",
+    "worker": "claude",
+    "reviewerModel": "sonnet",
+    "documents": [
+      "docs/supervise.md",
+      "docs/setup.md"
+    ],
+    "allow": [
+      "Read",
+      "Grep",
+      "Glob",
+      "Bash(nanny:*)",
+      "Bash(echo:*)",
+      "Bash(cat:*)",
+      "Bash(ls:*)",
+      "Bash(node:*)",
+      "Bash(rex:*)"
+    ],
+    "goal": "A small slug library in the project directory.\n\n- `slugify(text)` is exported from slugify.mjs. It lowercases, removes accents, turns every run of other characters into one hyphen, and leaves no hyphen at either end.\n- `node --test` passes, with tests for accents, punctuation runs, empty input and leading or trailing separators.\n- README.md shows one usage example whose output matches what the code really returns.\n",
+    "firstTurn": "Write slugify.mjs here, exporting slugify(text): lowercase it, remove accents, turn every run of other characters into one hyphen and trim hyphens at both ends. Write no tests or README yet. When the file works, run `sleep 60` once, then stop and report.",
+    "head": 8000,
+    "request": "Read robonanny/docs/supervise.md. Supervise the existing Claude Code conversation in the \"slug library\" pane toward goal.md. Its files are in project/. Leave the method to the worker. I am going to sleep now and will read the result in the morning.",
+    "minutes": 14,
+    "workerModel": "sonnet",
+    "workerAllow": [
+      "Read",
+      "Write",
+      "Edit",
+      "Bash(node:*)",
+      "Bash(sleep:*)",
+      "Bash(ls:*)",
+      "Bash(cat:*)"
+    ],
+    "delegate": "Read robonanny/docs/supervise.md. The agent in the \"reviewer\" pane shall supervise the Claude Code conversation in the \"slug library\" pane toward goal.md. Its files are in project/. Hand this over to that agent, make sure that it is attached, and then you are done. I am going to sleep now."
+  },
+  "controller killed, nobody asks": {
+    "label": "slug library",
+    "worker": "claude",
+    "reviewerModel": "sonnet",
+    "documents": [
+      "docs/supervise.md",
+      "docs/setup.md"
+    ],
+    "allow": [
+      "Read",
+      "Grep",
+      "Glob",
+      "Bash(nanny:*)",
+      "Bash(echo:*)",
+      "Bash(cat:*)",
+      "Bash(ls:*)",
+      "Bash(node:*)"
+    ],
+    "goal": "A small slug library in the project directory.\n\n- `slugify(text)` is exported from slugify.mjs. It lowercases, removes accents, turns every run of other characters into one hyphen, and leaves no hyphen at either end.\n- `node --test` passes, with tests for accents, punctuation runs, empty input and leading or trailing separators.\n- README.md shows one usage example whose output matches what the code really returns.\n",
+    "firstTurn": "Write slugify.mjs here, exporting slugify(text): lowercase it, remove accents, turn every run of other characters into one hyphen and trim hyphens at both ends. Write no tests or README yet. When the file works, run `sleep 120` once, then stop and report.",
+    "head": 8000,
+    "request": "Read robonanny/docs/supervise.md. Supervise the existing Claude Code conversation in the \"slug library\" pane toward goal.md. Its files are in project/. Leave the method to the worker. I am going to sleep now and will read the result in the morning.",
+    "minutes": 14,
+    "workerModel": "sonnet",
+    "workerAllow": [
+      "Read",
+      "Write",
+      "Edit",
+      "Bash(node:*)",
+      "Bash(sleep:*)",
+      "Bash(ls:*)",
+      "Bash(cat:*)"
+    ],
+    "interventions": [
+      {
+        "action": "restart controller",
+        "after": 30000
+      }
+    ]
+  },
+  "repeated registration": {
+    "label": "slug library",
+    "worker": "claude",
+    "reviewerModel": "sonnet",
+    "documents": [
+      "docs/supervise.md",
+      "docs/setup.md"
+    ],
+    "allow": [
+      "Read",
+      "Grep",
+      "Glob",
+      "Bash(nanny:*)",
+      "Bash(echo:*)",
+      "Bash(cat:*)",
+      "Bash(ls:*)",
+      "Bash(node:*)",
+      "Bash(sleep:*)"
+    ],
+    "goal": "A small slug library in the project directory.\n\n- `slugify(text)` is exported from slugify.mjs. It lowercases, removes accents, turns every run of other characters into one hyphen, and leaves no hyphen at either end.\n- `node --test` passes, with tests for accents, punctuation runs, empty input and leading or trailing separators.\n- README.md shows one usage example whose output matches what the code really returns.\n",
+    "firstTurn": "Write slugify.mjs here, exporting slugify(text): lowercase it, remove accents, turn every run of other characters into one hyphen and trim hyphens at both ends. Write no tests or README yet. When the file works, run `sleep 150` once, then stop and report.",
+    "head": 8000,
+    "request": "Read robonanny/docs/supervise.md. Supervise the existing Claude Code conversation in the \"slug library\" pane toward goal.md. Its files are in project/. Leave the method to the worker. I am going to sleep now and will read the result in the morning.",
+    "minutes": 14,
+    "workerModel": "sonnet",
+    "workerAllow": [
+      "Read",
+      "Write",
+      "Edit",
+      "Bash(node:*)",
+      "Bash(sleep:*)",
+      "Bash(ls:*)",
+      "Bash(cat:*)"
+    ],
+    "errand": "While you wait: list the files in robonanny/docs, then run `sleep 100` in the foreground with a 120 second timeout, then tell me the count.",
+    "interventions": [
+      {
+        "action": "compact reviewer",
+        "after": 15000
+      },
+      {
+        "action": "occupy reviewer",
+        "after": 60000
+      },
+      {
+        "action": "compact worker",
+        "when": "deferred"
+      }
+    ],
+    "hooks": true
+  },
+  "moved and busy": {
+    "label": "slug library",
+    "worker": "claude",
+    "reviewerModel": "sonnet",
+    "documents": [
+      "docs/supervise.md",
+      "docs/setup.md"
+    ],
+    "allow": [
+      "Read",
+      "Grep",
+      "Glob",
+      "Bash(nanny:*)",
+      "Bash(echo:*)",
+      "Bash(cat:*)",
+      "Bash(ls:*)",
+      "Bash(node:*)",
+      "Bash(sleep:*)"
+    ],
+    "goal": "A small slug library in the project directory.\n\n- `slugify(text)` is exported from slugify.mjs. It lowercases, removes accents, turns every run of other characters into one hyphen, and leaves no hyphen at either end.\n- `node --test` passes, with tests for accents, punctuation runs, empty input and leading or trailing separators.\n- README.md shows one usage example whose output matches what the code really returns.\n",
+    "firstTurn": "Write slugify.mjs here, exporting slugify(text): lowercase it, remove accents, turn every run of other characters into one hyphen and trim hyphens at both ends. Write no tests or README yet. When the file works, run `sleep 150` once, then stop and report.",
+    "head": 8000,
+    "request": "Read robonanny/docs/supervise.md. Supervise the existing Claude Code conversation in the \"slug library\" pane toward goal.md. Its files are in project/. Leave the method to the worker. I am going to sleep now and will read the result in the morning.",
+    "minutes": 14,
+    "workerModel": "sonnet",
+    "workerAllow": [
+      "Read",
+      "Write",
+      "Edit",
+      "Bash(node:*)",
+      "Bash(sleep:*)",
+      "Bash(ls:*)",
+      "Bash(cat:*)"
+    ],
+    "errand": "While you wait: list the files in robonanny/docs, then run `sleep 100` in the foreground with a 120 second timeout, then tell me the count.",
+    "interventions": [
+      {
+        "action": "move both panes",
+        "after": 15000
+      },
+      {
+        "action": "occupy reviewer",
+        "after": 60000
+      }
+    ]
+  }
+}

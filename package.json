@@ -33,10 +33,18 @@
     "probe:lifecycle": "tsx research/probes/pi-lifecycle.ts",
     "probe:daemon": "pnpm build && tsx research/probes/codex-daemon.ts",
     "check": "pnpm typecheck && pnpm lint && pnpm test:restrictions && pnpm complexity && pnpm circular && pnpm duplicates && pnpm test",
+    "probe:docker": "node research/probes/round-trip.mjs",
+    "probe:native": "node research/probes/native-pair.mjs",
+    "probe:linux": "node research/probes/linux-host.mjs",
+    "probe:process": "node research/probes/process-identity.mjs",
+    "probe:thread": "node research/probes/thread-observer.mjs",
     "probe:cost": "tsx research/probes/startup-cost.ts",
     "test": "node scripts/test-offline.mjs",
     "build": "tsc -p tsconfig.build.json",
-    "test:restrictions": "node scripts/check-pi-sdk.mjs && node scripts/test-restrictions.mjs"
+    "test:restrictions": "node scripts/check-pi-sdk.mjs && node scripts/test-restrictions.mjs",
+    "package": "node scripts/package.mjs",
+    "package:verify": "node scripts/verify-package.mjs",
+    "install:local": "node scripts/install.mjs"
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "0.85.1",

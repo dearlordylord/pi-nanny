@@ -5,3 +5,5 @@ dist/
 *.tsbuildinfo
 .audit/
 research/evidence/startup-cost.json
+
+build/

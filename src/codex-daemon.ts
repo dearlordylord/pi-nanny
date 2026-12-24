@@ -1,6 +1,9 @@
 import { spawn } from "node:child_process"
-import { createConnection } from "node:net"
-import { duplexPair, pipeline } from "node:stream"
+import { mkdtempSync, rmSync } from "node:fs"
+import { createConnection, createServer } from "node:net"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { Readable, Writable } from "node:stream"
 import { stripVTControlCharacters } from "node:util"
 import { Context, Data, Deferred, Effect, HashMap, Layer, Option, Queue, Ref, Schema, Stream } from "effect"
 import type { Scope } from "effect"
@@ -90,32 +93,68 @@ const recentTurnLimit = 5
 const itemCharacters = 4000
 const transcriptCharacters = 32000
 
-const dial = ({ containerId, socketPath }: DaemonEndpoint) =>
+// The compiled executable runs under Bun, whose WebSocket takes the path of a socket but no stream.
+const plainPath = /^[^\s:?#%]+$/u
+const reach = ({ containerId, socketPath }: DaemonEndpoint) =>
+  containerId === undefined && plainPath.test(socketPath)
+    ? Effect.succeed(socketPath)
+    : bridge(() => (containerId === undefined ? localStream(socketPath) : proxy(containerId, socketPath)))
+const dial = (path: string) =>
   Effect.acquireRelease(
     Effect.sync(() => {
-      const proxy = containerId === undefined ? undefined : spawnProxy(containerId, socketPath)
-      const stream = proxy === undefined ? createConnection(socketPath) : bridge(proxy)
-      const socket = new WebSocket("ws://localhost/rpc", { perMessageDeflate: false, createConnection: () => stream })
+      const socket = new WebSocket(`ws+unix://${path}:/rpc`, { perMessageDeflate: false })
       socket.on("error", () => {})
-      return { proxy, socket }
+      return socket
     }),
-    ({ proxy, socket }) =>
-      Effect.sync(() => {
-        socket.terminate()
-        proxy?.kill()
-      })
-  ).pipe(Effect.map(({ socket }) => socket))
-function spawnProxy(containerId: string, socketPath: string) {
-  return spawn("docker", ["exec", "-i", containerId, "codex", "app-server", "proxy", "--sock", socketPath], {
+    (socket) => Effect.sync(() => socket.terminate())
+  )
+interface Peer {
+  readonly input: Writable
+  readonly output: Readable
+  readonly close: () => void
+}
+function localStream(socketPath: string): Peer {
+  const stream = createConnection(socketPath)
+  return { input: stream, output: stream, close: () => stream.destroy() }
+}
+function proxy(containerId: string, socketPath: string): Peer {
+  const child = spawn("docker", ["exec", "-i", containerId, "codex", "app-server", "proxy", "--sock", socketPath], {
     stdio: ["pipe", "pipe", "ignore"]
   })
+  child.on("error", () => child.stdout.destroy())
+  return { input: child.stdin, output: child.stdout, close: () => child.kill() }
 }
-function bridge(proxy: ReturnType<typeof spawnProxy>) {
-  const [near, far] = duplexPair()
-  proxy.on("error", () => {})
-  pipeline(proxy.stdout, far, proxy.stdin, () => near.destroy())
-  return near
-}
+// A private socket in front of a daemon that no path leads to.
+const bridge = (connect: () => Peer) =>
+  Effect.acquireRelease(
+    Effect.callback<{ readonly path: string; readonly close: () => void }, DaemonError>((resume) => {
+      const directory = mkdtempSync(join(tmpdir(), "nanny-"))
+      const path = join(directory, "s")
+      const peers: Peer[] = []
+      const server = createServer((near) => {
+        const peer = connect()
+        peers.push(peer)
+        const end = () => {
+          near.destroy()
+          peer.close()
+        }
+        for (const stream of [near, peer.input, peer.output]) stream.on("error", end).on("close", end)
+        near.pipe(peer.input)
+        peer.output.pipe(near)
+      })
+      const close = () => {
+        server.close()
+        for (const peer of peers) peer.close()
+        rmSync(directory, { recursive: true, force: true })
+      }
+      server.once("error", ({ message }) => {
+        close()
+        resume(Effect.fail(new DaemonError({ reason: "Lost", message })))
+      })
+      server.listen(path, () => resume(Effect.succeed({ path, close })))
+    }),
+    ({ close }) => Effect.sync(close)
+  ).pipe(Effect.map(({ path }) => path))
 
 const open = Effect.fnUntraced(function* ({ daemon, threadId }: DaemonThread) {
   const lost = new DaemonError({
@@ -128,7 +167,7 @@ const open = Effect.fnUntraced(function* ({ daemon, threadId }: DaemonThread) {
   const hints = yield* Queue.sliding<void, DaemonError>(1)
   const replies = yield* Ref.make(HashMap.empty<number, Deferred.Deferred<unknown, DaemonError>>())
   const serial = yield* Ref.make(0)
-  const socket = yield* Socket.fromWebSocket(dial(daemon))
+  const socket = yield* Socket.fromWebSocket(dial(yield* reach(daemon)))
   const pull = yield* Socket.readerString(socket).pipe(Effect.mapError(() => lost))
   const writer = yield* socket.writer
   const send = (message: object) => writer.write(JSON.stringify(message)).pipe(Effect.mapError(() => lost))

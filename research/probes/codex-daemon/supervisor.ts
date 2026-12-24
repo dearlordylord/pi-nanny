@@ -57,7 +57,11 @@ export const superviseFromThread = Effect.fn("superviseFromThread")(function* (p
   const shows = (id: string, tag: string) =>
     eventually(
       `${id} ${tag}`,
-      nanny.status(id).pipe(Effect.map(({ result }) => (result._tag === tag ? true : undefined)))
+      nanny
+        .status(id)
+        .pipe(
+          Effect.map((now) => ((now.deferred === undefined ? now.result._tag : "Waiting") === tag ? true : undefined))
+        )
     )
   const chiefTurn = (status: string) =>
     eventually(

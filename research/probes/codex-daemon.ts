@@ -153,7 +153,7 @@ const qualify = Effect.fn("qualify")(function* (host: Host) {
     })
   )
   const simultaneous = yield* scenario(
-    "turns that end together are each handed off or visibly failed",
+    "turns that end together are each handed off",
     Effect.gen(function* () {
       for (const [id, thread] of Object.entries(threads)) {
         yield* nanny.attach(id)
@@ -162,8 +162,7 @@ const qualify = Effect.fn("qualify")(function* (host: Host) {
       yield* fixture.holds(Object.keys(threads).length)
       yield* fixture.release
       const results = []
-      for (const id of Object.keys(threads))
-        results.push({ id, ...(yield* reaches(id, ["HandedOff", "Failed", "Unknown"])) })
+      for (const id of Object.keys(threads)) results.push({ id, ...(yield* reaches(id, ["HandedOff"])) })
       const writes = yield* nanny.takeWrites
       const handedOff = results.filter((result) => result._tag === "HandedOff")
       yield* expectEqual(
@@ -172,12 +171,7 @@ const qualify = Effect.fn("qualify")(function* (host: Host) {
         handedOff.map(({ id }) => `${id} completed`)
       )
       yield* expectEqual("enters", writes.filter((text) => text === "enter").length, handedOff.length)
-      yield* expectEqual("a handoff", handedOff.length > 0, true)
-      yield* expectEqual(
-        "other failures",
-        results.filter((result) => result._tag !== "HandedOff" && result.message !== "Target already has a writer"),
-        []
-      )
+      yield* expectEqual("handoffs", handedOff.length, Object.keys(threads).length)
       return results.map(({ _tag, message }) => ({ result: _tag, ...(message === undefined ? {} : { message }) }))
     })
   )

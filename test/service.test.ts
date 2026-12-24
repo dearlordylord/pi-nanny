@@ -1,10 +1,9 @@
 import assert from "node:assert/strict"
-import { effectTest } from "./effect-test.js"
+import { virtualTest } from "./effect-test.js"
 import { Cause, Deferred, Effect, Result } from "effect"
-import { makeService } from "../src/service.js"
-import type { TerminalInstance } from "../src/model.js"
+import type { RegisteredInstance } from "../src/model.js"
 import { rexFixture } from "./rex-fixture.js"
-const instance: TerminalInstance = {
+const instance: RegisteredInstance = {
   id: "source",
   kind: "codex",
   address: { server: "local", sessionId: "session:test", blockId: "block:source" },
@@ -13,7 +12,7 @@ const instance: TerminalInstance = {
 function setup() {
   return Effect.gen(function* () {
     const fixture = rexFixture()
-    const service = yield* Effect.provide(makeService, fixture.layer)
+    const service = yield* fixture.service
     const report = (state: string, updated_at: string) =>
       Effect.gen(function* () {
         const record = { state, updated_at, app: "codex", owner: { pid: 1 } }
@@ -32,7 +31,7 @@ function setup() {
     return { ...fixture, service, report }
   })
 }
-effectTest(
+virtualTest(
   "old watcher exit cannot remove a replacement registration",
   Effect.gen(function* () {
     const { service, watchers } = yield* setup()
@@ -46,7 +45,7 @@ effectTest(
     yield* service.close()
   })
 )
-effectTest(
+virtualTest(
   "runtime origin and same-id live-pane collision reject",
   Effect.gen(function* () {
     const { service } = yield* setup()
@@ -64,7 +63,7 @@ effectTest(
   })
 )
 for (const terminal of ["idle", "error", "done"] as const) {
-  effectTest(
+  virtualTest(
     `fresh ${terminal} after working preserves stop outcome`,
     Effect.gen(function* () {
       const { report, requests, service } = yield* setup()
@@ -88,7 +87,7 @@ for (const terminal of ["idle", "error", "done"] as const) {
     })
   )
 }
-effectTest(
+virtualTest(
   "continued work and queued input invalidate candidates without relying on IDs",
   Effect.gen(function* () {
     const { report, requests, service } = yield* setup()
@@ -119,7 +118,7 @@ effectTest(
     yield* service.close()
   })
 )
-effectTest(
+virtualTest(
   "test Layer injects draft refusal and ambiguous Enter without replay",
   Effect.gen(function* () {
     const { captures, failures, report, requests, service } = yield* setup()
@@ -152,7 +151,7 @@ effectTest(
   })
 )
 
-effectTest(
+virtualTest(
   "routing aliases replace one physical pane and close its old watch",
   Effect.gen(function* () {
     const { service, watchers } = yield* setup()
@@ -173,7 +172,7 @@ effectTest(
     assert.equal(watchers[1]?.closed, true)
   })
 )
-effectTest(
+virtualTest(
   "target alias replacement releases bindings to the old pane owner",
   Effect.gen(function* () {
     const { service, watchers } = yield* setup()
@@ -191,7 +190,7 @@ effectTest(
   })
 )
 
-effectTest(
+virtualTest(
   "a delayed duplicate terminal confirmation preserves the completed handoff",
   Effect.gen(function* () {
     const entered = yield* Deferred.make<void>()
@@ -214,7 +213,7 @@ effectTest(
           Deferred.doneUnsafe(confirmed, Effect.void)
       }
     })
-    const service = yield* Effect.provide(makeService, fixture.layer)
+    const service = yield* fixture.service
     try {
       yield* service.register(instance)
       yield* service.register({
@@ -267,7 +266,7 @@ function assertFailure(effect: Effect.Effect<unknown, unknown>, pattern: RegExp)
 }
 
 for (const id of ["constructor", "toString", "__proto__"]) {
-  effectTest(
+  virtualTest(
     `service handles prototype-shaped ID ${id}`,
     Effect.gen(function* () {
       const { service } = yield* setup()

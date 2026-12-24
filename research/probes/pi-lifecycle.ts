@@ -1,5 +1,6 @@
 import { registerNanny } from "../../src/extension.js"
 import { makeController } from "../../src/controller.js"
+import { terminalDelivery } from "../../src/delivery.js"
 import type { RegisteredInstance } from "../../src/model.js"
 import { InMemoryCredentialStore, createAssistantMessageEventStream } from "@earendil-works/pi-ai"
 import type { AssistantMessage, StopReason } from "@earendil-works/pi-ai"
@@ -74,14 +75,18 @@ function observe(scenario: Scenario, root: string) {
     const events: string[] = []
     const notifications: string[] = []
     const controller = yield* makeController({
-      verify: () => Effect.void,
-      deliver: () => Effect.die("This probe has no daemon thread"),
-      ready: () => Effect.void,
-      enter: () => Effect.void,
-      paste: (_target, data) =>
-        Effect.sync(() => {
-          notifications.push(data)
-        })
+      observation: { verify: () => Effect.void, resting: () => Effect.void },
+      delivery: terminalDelivery({
+        route: (participant) => participant.id,
+        verify: () => Effect.void,
+        ready: () => Effect.void,
+        holds: () => Effect.succeed(false),
+        enter: () => Effect.void,
+        paste: (_target, data) =>
+          Effect.sync(() => {
+            notifications.push(data)
+          })
+      })
     })
     const instance = (id: string, kind: RegisteredInstance["kind"]): RegisteredInstance => ({
       id,

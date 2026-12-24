@@ -245,17 +245,14 @@ for (const { latest, name, status } of [
       yield* pass(500)
       assert.equal(notifications().length, 1)
       assert.equal(enters(), 0)
-      assert.equal((yield* service.controller.status("worker")).lastAttempt?.result._tag, "Unknown")
+      assert.equal((yield* service.controller.status("worker")).lastAttempt?.result._tag, "Withheld")
     })
   )
 }
 
-for (const { outage, outcome } of [
-  { outage: 3000, outcome: "HandedOff" },
-  { outage: 12000, outcome: "Failed" }
-]) {
+for (const outage of [3000, 12000]) {
   daemonTest(
-    `a ${outage} ms outage between the settled turn and the paste ends ${outcome}`,
+    `a ${outage} ms outage between the settled turn and the paste only delays the notice`,
     Effect.gen(function* () {
       let interrupt = Effect.void
       const { daemon, notifications, service, supervise } = yield* setup({
@@ -271,9 +268,9 @@ for (const { outage, outcome } of [
       yield* daemon.publish(worker.threadId, idle, turn("t1", "completed"))
       yield* pass(outage)
       daemon.network.reachable = true
-      yield* pass(6000)
-      assert.equal(notifications().length, outcome === "HandedOff" ? 1 : 0)
-      assert.equal((yield* service.controller.status("worker")).lastAttempt?.result._tag, outcome)
+      yield* pass(20000)
+      assert.equal(notifications().length, 1)
+      assert.equal((yield* service.controller.status("worker")).lastAttempt?.result._tag, "HandedOff")
     })
   )
 }
@@ -307,19 +304,21 @@ for (const ending of ["detach", "remove", "replace"] as const) {
   )
 }
 daemonTest(
-  "a daemon that never comes back loses the registration",
+  "a daemon that stays away for an hour keeps the registration, and its next stop is reported",
   Effect.gen(function* () {
     const { daemon, notifications, service, supervise } = yield* setup()
     yield* daemon.store(worker.threadId, active, turn("t1", "inProgress"))
     yield* supervise(worker)
     daemon.network.reachable = false
     yield* daemon.drop
-    yield* pass(300000, 1000)
+    yield* pass(3600000, 5000)
     assert.equal((yield* service.controller.status("worker")).result._tag, "Attached")
-    yield* pass(360000, 1000)
-    yield* assertFailure(service.controller.status("worker"), /Unknown registration/)
-    assert.equal(daemon.connections.size, 0)
     assert.deepEqual(notifications(), [])
+    yield* daemon.store(worker.threadId, idle, turn("t1", "completed"))
+    daemon.network.reachable = true
+    yield* pass(20000)
+    assert.equal(daemon.connections.size, 1)
+    assert.deepEqual(notifications(), [["worker", "completed"]])
   })
 )
 

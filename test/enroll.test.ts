@@ -5,7 +5,6 @@ import { dirname, join } from "node:path"
 import { Effect } from "effect"
 import { CodexDaemon, CodexDaemonLive } from "../src/codex-daemon.js"
 import { serve } from "../src/http.js"
-import { makeService } from "../src/service.js"
 import { serveDaemon, statusChanged, threadId } from "./codex-server.js"
 import { effectTest } from "./effect-test.js"
 import { rexFixture } from "./rex-fixture.js"
@@ -32,7 +31,7 @@ effectTest(
     const codex = yield* CodexDaemon.pipe(Effect.provide(CodexDaemonLive))
     const rex = rexFixture({ codex })
     rex.statuses.set("block:supervisor", [{ state: "idle", updated_at: "0", app: "claude-code", owner: { pid: 1 } }])
-    const service = yield* Effect.provide(makeService, rex.layer)
+    const service = yield* rex.service
     yield* service.register({
       id: "supervisor",
       kind: "claude",
@@ -58,12 +57,9 @@ effectTest(
     daemon.worker.active = false
     daemon.say(statusChanged(threadId))
     yield* Effect.sleep("50 millis")
-    assert.deepEqual(
-      rex.requests.flatMap(({ operation }) => (operation.type === "paste" ? [operation.data] : [])),
-      [
-        "\u001b[200~[nanny worker] Source stopped (completed); task success is not implied. Read: nanny capture worker\u001b[201~"
-      ]
-    )
+    const pasted = rex.requests.flatMap(({ operation }) => (operation.type === "paste" ? [operation.data] : []))
+    assert.equal(pasted.length, 1)
+    assert.match(pasted[0] ?? "", /\[nanny worker\] Turn ended \(completed\)/u)
     assert.match(yield* service.capture("worker"), /: idle\nturn t1: completed\n/u)
 
     assert.equal((yield* nanny(outside, "remove", "worker")).failed, false)
