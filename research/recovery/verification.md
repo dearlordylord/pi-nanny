@@ -1,10 +1,10 @@
 # Verification, December 23, 2026
 
-Machine: macOS ARM64, Rex 1.0.1, Codex CLI 0.179.0, Docker, Bun 1.3.14. The probes use scripted agents and disposable resources, and call no model. `probe:thread` and `real-codex.mjs` run the real Codex against a local model fixture. [Live trials](#live-trials-with-real-agents) are separate.
+Machine: macOS ARM64, Rex 1.0.1, Docker, Bun 1.3.14. Agent versions are listed [below](#agent-versions). The probes use scripted agents and disposable resources, and call no model. `probe:thread` and `real-codex.mjs` run the real Codex against a local model fixture. [Live trials](#live-trials-with-real-agents) are separate.
 
 | Command | Result | Establishes |
 | --- | --- | --- |
-| `pnpm check` | Passed, 269 tests | Types, lint, restrictions, complexity, cycles, duplication, behavior |
+| `pnpm check` | Passed, 276 tests | Types, lint, restrictions, complexity, cycles, duplication, behavior |
 | `pnpm build`, `pnpm package`, `pnpm package:verify` | Passed | Node build; macOS ARM64 and Linux ARM64 executables with verified digests |
 | `pnpm probe:lifecycle` | Passed | Pi 0.85.1 extension events |
 | `pnpm probe:docker` | 16 of 16 in 2 of 3 runs; the third met a Docker virtual machine too slow for its 15-second limit | One command from a host reviewer to a direct Codex pane in Docker, review, continuation, drafts, moved panes, controller restart, completion, npm Claude Code, repeated `SessionStart` before a stop, after it and after detach |
@@ -28,11 +28,31 @@ On a saturated Docker virtual machine, `docker exec CONTAINER true` alone took u
 
 [ending.test.ts](../../test/ending.test.ts) covers the evidence, with real processes and stand-ins for Docker's answers. [worker-loss.test.ts](../../test/worker-loss.test.ts) covers the one notice, and that no number of failed checks causes one. [silent-stalls.test.ts](../../test/silent-stalls.test.ts) covers approval waits and replaced workers.
 
-`research/probes/real-codex.mjs` runs Codex CLI 0.179.0 in a container, directly and from a shell: 19 of 19. It covers the first assignment, a draft, one continuation, detach and a process killed in the middle of a turn. A folder that needs trust is reported as a prompt for the user.
+`research/probes/real-codex.mjs` runs the real Codex CLI in a container, directly and from a shell: 19 of 19 with 0.179.0 and with 0.180.0. It covers the first assignment, a draft, one continuation, detach and a process killed in the middle of a turn. A folder that needs trust is reported as a prompt for the user.
 
 ## A controller that is killed
 
 [guard.test.ts](../../test/guard.test.ts) kills the controller in memory and replaces it: a missed stop is announced once, a stop that the reviewer already has is not repeated after three crashes, text left without Enter is submitted and not pasted again, and a detached worker is not revived. `probe:native` repeats the crash with the real executable.
+
+## Agent versions
+
+| Agent | Version | What ran | Model |
+| --- | --- | --- | --- |
+| Codex CLI, Linux ARM64 in Docker | 0.180.0 and 0.179.0 | Worker: `real-codex.mjs`, 19 checks | Local fixture |
+| Codex CLI, macOS ARM64 | 0.180.0 | Worker and reviewer: `real-codex-host.mjs`, 8 checks | Local fixture |
+| Codex CLI, macOS ARM64 | 0.179.0 | Worker in live trials | Signed in |
+| Codex App Server, macOS ARM64 | 0.180.0 | `probe:thread`, 9 checks | Local fixture |
+| Claude Code, macOS ARM64 | 2.1.357 | Reviewer and worker in live trials | Signed in |
+
+`real-codex-host.mjs` copies the release that is installed on the host and runs the copy with a home of its own and update checks switched off. It covers a first assignment in a fresh conversation, a draft, a continuation, pairing through Codex's own shell tool, a stop typed into the Codex reviewer's prompt, recovery of a killed controller by a guard in Codex's shell, and one loss notice.
+
+Codex 0.180.0 has not run with a signed-in model. Its terminal, status reports and shell are qualified, its judgment as a reviewer is not. Other versions are unqualified. An unrecognized screen is refused, not guessed.
+
+### Incident: Codex was updated on the host
+
+On December 23, 2026 at 17:01 the first run of the live harness started the installed Codex 0.179.0. Codex opened with an offer to update in which "Update now" was selected. The harness took the window for ready, typed its first message and pressed Enter. This ran the vendor's installer and changed the selected release in `~/.codex/packages/standalone` from 0.179.0 to 0.180.0. The files of 0.179.0 are still there. Codex's configuration, hooks and sign-in were not changed. The installation has been left as it is.
+
+RoboNanny itself was not involved and refuses this screen, which [receiver.test.ts](../../test/receiver.test.ts) checks with the real text. The harness types only into a prompt that RoboNanny recognizes as empty, and starts Codex with update checks switched off. `real-codex-host.mjs` compares the selected release and its digest before and after a run.
 
 ## Live trials with real agents
 
@@ -67,11 +87,11 @@ A model call from inside a disposable container. The test environment has no sig
 
 ## Not established
 
-- Codex as the real reviewer.
+- The judgment of a signed-in Codex as the reviewer.
 - The managed Codex daemon's update and restart cycle, and user-input waits against a real App Server.
 - Continuation of a Pi worker.
 - A Docker worker on a Linux controller host, and any x86-64 machine.
 - The cause of the reported missing registration with Claude Code 2.1.322. Context compaction is one trigger of a repeated registration. Whether it caused the reported one is unknown.
-- Recovery of a killed controller when no `nanny guard` runs. Codex as the reviewer has not been seen to keep one running.
+- Recovery of a killed controller when no `nanny guard` runs.
 - Approval waits of a thread that is only observed.
 - A conversation change before the first `SessionStart` of a worker that was enrolled without a conversation ID.

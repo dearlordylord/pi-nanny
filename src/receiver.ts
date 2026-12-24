@@ -13,17 +13,38 @@ const codexSummary = /^[A-Za-z0-9][A-Za-z0-9 ._-]* [a-z]+ · (?:~|\/)[^\n]*$/u
 const codexBranch = /^[A-Za-z0-9][^\n]* · (?:~\/|\/)[^\n]+ · [^\n]+ · Main \[default\]$/u
 // The hint disappears while the prompt holds text.
 const codexHint = /^(?:← for agents · \? for shortcuts)?(?:\s*⚠ \d+ warnings? · f2 to view)?$/u
-function compactCodexFooter([summary = "", hint = "", ...rest]: readonly string[]): boolean {
-  return rest.length === 0 && (codexSummary.test(summary) || codexBranch.test(summary)) && codexHint.test(hint)
+function compactCodexFooter([summary = "", ...hints]: readonly string[], hinted: boolean): boolean {
+  const known = codexSummary.test(summary) || codexBranch.test(summary)
+  return known && hints.length >= (hinted ? 1 : 0) && hints.every((hint) => codexHint.test(hint))
+}
+const widest = (screen: string) => Math.max(...screen.split(/\r?\n/u).map((line) => line.trimEnd().length))
+const wraps = (line: string) => !/[─…]$/u.test(line) && !codexHint.test(line)
+// Codex wraps a summary that is wider than the pane. A line continues the one above only if its first word did not
+// fit there, so a dialog below the prompt is not taken for a part of the title.
+function unwrapped(lines: readonly string[], width: number): readonly string[] {
+  const joined: { text: string; end: number }[] = []
+  for (const line of lines.map((row) => row.trimEnd()).filter((row) => row !== "")) {
+    const text = line.trim()
+    const above = joined[joined.length - 1]
+    const [word = ""] = text.split(" ")
+    if (above !== undefined && wraps(above.text) && !codexHint.test(text) && above.end + 1 + word.length > width) {
+      above.text += ` ${text}`
+      above.end = line.length
+    } else joined.push({ text, end: line.length })
+  }
+  return joined.map(({ text }) => text)
 }
 export function emptyComposer(screen: string, kind: Kind): boolean {
-  const lines = screen.split(/\r?\n/).map((line) => line.trim())
-  const index = lines.findLastIndex((line) => /^[›❯]/u.test(line))
-  const prompt = lines[index]
+  const lines = screen.split(/\r?\n/)
+  const index = lines.findLastIndex((line) => /^\s*[›❯]/u.test(line))
   const expected = kind === "codex" ? "› Ask Codex to do anything" : "❯"
-  if (prompt !== expected) return false
-  const tail = lines.slice(index + 1).filter((line) => line.length !== 0)
-  if (!/^[-─]+$/u.test(tail[0] ?? "")) return kind === "codex" && compactCodexFooter(tail)
+  return lines[index]?.trim() === expected && footerOnly(lines.slice(index + 1), kind, widest(screen), true)
+}
+// Whether nothing but the agent's own footer follows. Codex hides its hint while the prompt holds text.
+function footerOnly(below: readonly string[], kind: Kind, width: number, hinted: boolean): boolean {
+  const plain = below.map((line) => line.trim()).filter((line) => line !== "")
+  const tail = kind === "codex" ? unwrapped(below, width) : plain
+  if (!/^[-─]+$/u.test(tail[0] ?? "")) return kind === "codex" && compactCodexFooter(tail, hinted)
   return tail.slice(1).every((line) => knownFooter(line, kind))
 }
 // Terminals wrap a long prompt, so spacing is ignored. Everything else must match.
@@ -34,8 +55,7 @@ export function composerHolds(screen: string, kind: Kind, text: string): boolean
   let held = ""
   for (let end = start; start >= 0 && end < lines.length && held.length < wanted.length; end++) {
     held += (lines[end] ?? "").replace(/^\s*[›❯]/u, "").replace(/\s+/gu, "")
-    const rest = [kind === "codex" ? "› Ask Codex to do anything" : "❯", ...lines.slice(end + 1)]
-    if (held === wanted) return emptyComposer(rest.join("\n"), kind)
+    if (held === wanted) return footerOnly(lines.slice(end + 1), kind, widest(screen), false)
   }
   return false
 }

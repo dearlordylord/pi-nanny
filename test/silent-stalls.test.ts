@@ -151,3 +151,44 @@ for (const [knowledge, ending, text] of [
       assert.equal((yield* service.controller.status("worker")).binding, undefined)
     })
   )
+const successors = { "same ID": successor, "same pane": { ...successor, id: "successor" } }
+for (const [place, next] of Object.entries(successors))
+  for (const paired of [true, false])
+    virtualTest(
+      `detaching a ${paired ? "paired" : "never paired"} replacement with the ${place} ${
+        paired || place === "same ID" ? "withdraws" : "keeps"
+      } the loss notice of its predecessor`,
+      Effect.gen(function* () {
+        const { emit, notices, service } = yield* lab(() => Effect.succeed("exited"))
+        emit(worker, "working")
+        emit(reviewer, "working")
+        yield* service.register(next)
+        if (paired) yield* service.controller.attach(next.id, "reviewer")
+        yield* Effect.sleep("3 seconds")
+        yield* service.controller.detach(next.id)
+        emit(reviewer, "done")
+        yield* Effect.sleep("40 seconds")
+        // Without a pair, another ID does not say whose supervision ends.
+        assert.equal(notices().length, paired || place === "same ID" ? 0 : 1)
+      }),
+      "50 millis"
+    )
+const other: RegisteredInstance = { ...reviewer, id: "other", address: { ...reviewer.address, blockId: "block:other" } }
+virtualTest(
+  "detaching a replacement that another reviewer supervised keeps the loss notice of the first reviewer",
+  Effect.gen(function* () {
+    const { emit, notices, service } = yield* lab(() => Effect.succeed("exited"))
+    emit(other, "idle")
+    yield* service.register(other)
+    emit(worker, "working")
+    emit(reviewer, "working")
+    yield* service.register(successor)
+    yield* service.controller.attach("worker", "other")
+    yield* service.controller.detach("worker")
+    emit(reviewer, "done")
+    yield* Effect.sleep("40 seconds")
+    assert.equal(notices().length, 1)
+    assert.match(notices()[0] ?? "", /registration now belongs to another agent/u)
+  }),
+  "50 millis"
+)

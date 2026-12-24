@@ -67,6 +67,7 @@ const scenario = () => {
     Object.assign(report, JSON.parse(attached.text))
     assert.equal(report.mode, "observation-only")
     assert.equal(report.phase, "review-required")
+    return run("codex", ["--version"], { env: codexEnv }).stdout.trim()
   })
   check("an unknown thread is refused", () => {
     assert.notEqual(run(nanny, ["observe", "--endpoint", socket, "--offer"], { env: { ...env, CODEX_THREAD_ID: "missing" } }).status, 0)

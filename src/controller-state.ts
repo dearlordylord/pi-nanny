@@ -52,6 +52,19 @@ export function removed(model: Model, id: string): Model {
     id
   )
 }
+// Detaching a worker also withdraws the unannounced end of the one that it replaced. Another reviewer's news stays.
+export function dismissed(model: Model, id: string, route: (participant: Participant) => string | undefined): Model {
+  const own = lookup(model.sources, id)
+  if (own === undefined) return model
+  const reviewer = own.binding?.target.id
+  const predecessor = ([key, { binding, instance, registration }]: readonly [string, SourceState]) =>
+    key === registration &&
+    (reviewer === undefined
+      ? instance.id === id
+      : binding?.target.id === reviewer && (instance.id === id || route(instance) === route(own.instance)))
+  const kept = Object.entries(model.sources).filter((entry) => !predecessor(entry))
+  return replaced({ ...model, sources: Object.fromEntries(kept) }, id, detached(own))
+}
 // A key that is a registration belongs to a removed worker.
 const announcedLeftover = (state: SourceState | undefined, id: string) => state?.registration === id && announced(state)
 export const forgetLeftover =

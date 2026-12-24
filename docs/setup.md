@@ -8,7 +8,7 @@ To have an existing agent supervise another one, install `nanny` and follow [the
 - To build: Node.js 22.19 or newer, pnpm 10.29.3 and Bun 1.3.14. The installed `nanny` needs none of them.
 - For Docker workers: the Docker CLI on the controller host, a Linux ARM64 container, and a pane whose outer process is `docker` or `docker-tools`.
 
-The controller, both panes and their Rex server run on one machine. The Pi integration targets Pi 0.85.1. The [terminal qualification](../research/evidence/end-to-end.json) records Rex 1.0.1, Codex CLI 0.179.0 and Claude Code 2.1.353. Terminal recognition is version-specific. Recheck a changed agent UI before relying on notifications.
+The controller, both panes and their Rex server run on one machine. The Pi integration targets Pi 0.85.1. The [terminal qualification](../research/evidence/end-to-end.json) covers Pi with Rex 1.0.1, Codex CLI 0.179.0 and Claude Code 2.1.353. Supervision is qualified with Codex CLI 0.179.0 and 0.180.0 and with Claude Code 2.1.357, see [agent versions](../research/recovery/verification.md#agent-versions). Terminal recognition is version-specific. Recheck a changed agent UI before relying on notifications.
 
 ## Build and install
 
@@ -198,7 +198,7 @@ The reviewer receives each new finished turn once, with its real outcome, across
 
 Observation records no goal file, so keep the goal in the reviewer's context. It cannot send work: `nanny continue` is refused, and remaining work is a blocker. For continuations, ask the user to reopen the conversation with `codex --no-daemon resume THREAD_ID` and supervise that pane.
 
-The endpoint must be a socket owned by the controller's user on the controller's machine. A socket inside a container is not reachable. Behavior is qualified against isolated Codex 0.179.0 App Servers, not against the managed daemon's own update and restart cycle.
+The endpoint must be a socket owned by the controller's user on the controller's machine. A socket inside a container is not reachable. Behavior is qualified against isolated Codex 0.180.0 App Servers, not against the managed daemon's own update and restart cycle.
 
 ## Manual integration
 

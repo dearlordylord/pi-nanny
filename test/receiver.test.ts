@@ -58,3 +58,49 @@ effectTest(
     assert.equal(emptyComposer(screen("", "Do you want to proceed?"), "claude"), false)
   })
 )
+effectTest(
+  "an offer to update Codex is never taken for a prompt, although Enter would accept it",
+  Effect.sync(() => {
+    // Codex 0.179.0 as it started while 0.180.0 was available.
+    const offer = [
+      "  Update available · 0.179.0 → 0.180.0",
+      "  Release notes: https://github.com/openai/codex/releases/latest",
+      "› 1. Update now (runs `sh -c 's=$(curl -fsSL https://chatgpt.com/codex/",
+      '     install.sh) && CODEX_NON_INTERACTIVE=1 eval "$s"\'`)',
+      "  2. Skip",
+      "  3. Skip until next version",
+      "  enter continue · esc skip"
+    ].join("\n")
+    assert.equal(emptyComposer(offer, "codex"), false)
+    assert.equal(composerHolds(offer, "codex", "1. Update now"), false)
+  })
+)
+effectTest(
+  "a Codex footer that wraps at the pane's width is recognized, and a dialog below it is not",
+  Effect.sync(() => {
+    const rule = "─".repeat(80)
+    const placeholder = "› Ask Codex to do anything"
+    const hint = "  ← for agents · ? for shortcuts                       ⚠ 1 warning · f2 to view"
+    // Codex 0.180.0 in a pane of 80 columns.
+    const summary = [
+      "  fixture default · /private/tmp/nanny-lab-YjXIPp/work-fresh · Work toward this",
+      "  goal. Choose the plan and methods yourself…"
+    ]
+    const screen = (...lines: readonly string[]) => [rule, placeholder, rule, ...lines].join("\n")
+    assert.ok(emptyComposer(screen(...summary, hint), "codex"))
+    assert.ok(emptyComposer([placeholder, "", ...summary, hint].join("\n"), "codex"), "without ruled lines")
+    const notice = "[nanny worker] Turn ended (unknown)."
+    const held = [rule, `› ${notice}`, rule, ...summary, "                      ⚠ 1 warning · f2 to view"].join("\n")
+    assert.ok(composerHolds(held, "codex", notice))
+    assert.equal(emptyComposer(screen(...summary, hint).replace(placeholder, "› human draft"), "codex"), false)
+    for (const dialog of ["Confirm this action?", "1. Yes", "Working (1s, esc to interrupt)"]) {
+      assert.equal(
+        emptyComposer(screen("  fixture default · /work/fresh", `  ${dialog}`, hint), "codex"),
+        false,
+        dialog
+      )
+      assert.equal(emptyComposer(screen(...summary, `  ${dialog}`, hint), "codex"), false, `${dialog} below`)
+      assert.equal(emptyComposer(screen(...summary, hint, `  ${dialog}`), "codex"), false, `${dialog} last`)
+    }
+  })
+)

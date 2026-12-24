@@ -14,6 +14,7 @@ import {
   attempted,
   claimed,
   detached,
+  dismissed,
   ended,
   forgetLeftover,
   keyOf,
@@ -346,7 +347,7 @@ export const makeController = (services: HandoffServices, epoch = "fixture") =>
           Ref.update(ref, (m) => removed(m, id)),
           announceLeftovers
         ),
-      detach: (id) => update(id, detached),
+      detach: (id) => Ref.update(ref, (model) => dismissed(model, id, delivery.route)),
       attach: (source: string, target: string, goal?: Goal) =>
         Effect.gen(function* () {
           yield* live(source)

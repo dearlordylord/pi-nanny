@@ -5,8 +5,9 @@ import { composerHolds } from "../../src/receiver.ts"
 import { startContainer } from "./cleanup.mjs"
 import { check, installer, installNanny, must, nanny, notices, pane, review, rex, root, run, runLab, say, sleep, startReviewer, startRex, until } from "./lab.mjs"
 // The direct Docker worker path with the real Codex CLI in a disposable container. Its model is a fixture inside the
-// container, so it needs no account. The reviewer is scripted. Only the npm registry is contacted.
-const version = "0.179.0"
+// container, so it needs no account. The first argument selects the release. The reviewer is scripted. Only the npm registry is contacted.
+const argument = 2
+const version = process.argv[argument] ?? "0.180.0"
 const image = "node:24-bookworm"
 const vendor = "/usr/local/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-arm64/vendor/aarch64-unknown-linux-musl/bin/codex"
 // Codex takes an Enter that follows typed text at once for a part of a paste.
@@ -36,7 +37,7 @@ const type = (worker, text) => {
 const agents = () => JSON.parse(inside("/opt/robonanny/nanny", "container-helper", "agents")).agents
 // What the model was asked, without Codex's own request for a conversation title.
 const asked = ({ home }) =>
-  inside("cat", `${home}/model.log`).split("\n").filter(Boolean).map((line) => JSON.parse(line).text)
+  inside("cat", `${home}/model.log`).split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter(({ kind }) => kind === "turn").map(({ text }) => text)
     .filter((text) => !text.startsWith(titleRequest))
 const command = (home, workspace, options) => [
   "docker", "exec", "-it", "--user", "node", "--workdir", workspace, "--env", `CODEX_HOME=${home}`, container.id,
@@ -168,7 +169,11 @@ const acceptance = (reviewer, worker) => {
 const accepts = (reviewer, worker) => {
   const result = supervise(reviewer, worker, "--start")
   assert.equal(result.code, 0, `${result.text.trim()}\nscreen: ${tail(worker)}`)
-  assert.equal(JSON.parse(result.text).assignment, "handed-off")
+  const { assignment, worker: id } = JSON.parse(result.text)
+  assert.equal(assignment, "handed-off")
+  // Otherwise the notice of this worker is typed into the reviewer's prompt while the probe types there.
+  until("stop notice", () => workerNotices(id).length === 1)
+  assert.equal(review(reviewer, `nanny detach ${id}`).code, 0)
 }
 const recognition = (reviewer) => {
   const fresh = launch("fresh")

@@ -32,4 +32,6 @@ A killed controller cannot report its own end, and RoboNanny installs no service
 
 Claude Code reports `working` while a background command runs, although its turn is over. A reviewer in that state can receive messages. A worker in that state is reported after five minutes, because the command may be the test that it waits for.
 
+Codex wraps its footer when the directory and title are wider than the pane. A line counts as a continuation only if its first word did not fit on the line above. Any other extra line can be a dialog, in which Enter would confirm something.
+
 The command line uses Effect's CLI module, with stand-ins for the platform services that only its prompts and path options need.

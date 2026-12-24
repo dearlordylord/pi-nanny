@@ -79,12 +79,16 @@ export const submit = (target, text) => {
 }
 // Runs a shell command as the reviewer's own child and returns its exit code and output.
 export const review = (reviewer, command) => {
-  const before = entries(reviewer.log).filter((row) => row.kind.startsWith("exit")).length
+  const finished = () => entries(reviewer.log).filter((entry) => entry.kind.startsWith("exit"))
+  const before = finished().length
   submit(reviewer, `!${command}`)
-  const row = until(`reviewer ran ${command}`, () =>
-    entries(reviewer.log).filter((entry) => entry.kind.startsWith("exit"))[before]
-  )
-  return { code: Number(row.kind.slice("exit ".length)), text: row.text }
+  try {
+    const row = until(`reviewer ran ${command}`, () => finished()[before])
+    return { code: Number(row.kind.slice("exit ".length)), text: row.text }
+  } finally {
+    // Text that something else typed at the same moment is submitted together with the command.
+    if (finished()[before] === undefined) say(`turns of the reviewer: ${JSON.stringify(turns(entries(reviewer.log)))}`)
+  }
 }
 export const notices = (log = reviewerLog) => turns(entries(log)).filter((text) => text.startsWith("[nanny "))
 // The agent is compiled once per source change. Runs share its blocks through copy-on-write.
