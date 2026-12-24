@@ -25,6 +25,8 @@ const finished = new Map<string, { readonly state: string; readonly outcome: Out
 const timestampDigits = 12
 const millisecondsPerSecond = 1000
 const maximumEvidence = 16000
+const unsettled = "unsettled"
+const recordPause = "1 second"
 const reconnectPause = "2 seconds"
 const invalid = (cause: unknown) => new ObservationError({ message: "Unexpected Codex App Server response", cause })
 // Codex can omit the start time. Its turn IDs are UUIDv7, which begin with their creation time.
@@ -41,7 +43,7 @@ export function threadActivity(status: typeof Status.Type, turn: typeof Turn.Typ
   if (status.type === "active") return { state: waits.length === 0 ? "working" : waits.join(" and "), updated_at }
   if (turn === undefined) return { state: "idle", updated_at }
   // The status and the turn are read separately, so an open turn on an inactive thread is not a stop.
-  return { ...(finished.get(turn.status) ?? { state: "unsettled" }), updated_at }
+  return { ...(finished.get(turn.status) ?? { state: unsettled }), updated_at }
 }
 export const makeThreadObservation = Effect.gen(function* () {
   const server = yield* AppServer
@@ -106,8 +108,15 @@ export const makeThreadObservation = Effect.gen(function* () {
             ),
             (open) => Effect.sync(open.close)
           )
-          do yield* report(yield* read(connection, participant))
-          while ((yield* Queue.take(signals)) === "changed")
+          let signal: "changed" | "closed" = "changed"
+          while (signal === "changed") {
+            const current = yield* read(connection, participant)
+            yield* report(current)
+            const next = Queue.take(signals)
+            // Codex can announce an idle thread before it records the end of the turn, and announces nothing after that.
+            const again = Effect.as(Effect.sleep(recordPause), "changed" as const)
+            signal = yield* current.state === unsettled ? Effect.raceFirst(next, again) : next
+          }
           return yield* new ObservationError({ message: "App Server connection closed" })
         })
       )

@@ -6,7 +6,7 @@ The table shows the latest run of each command. [Earlier runs](#history-of-probe
 
 | Command | Result | Establishes |
 | --- | --- | --- |
-| `pnpm check` | Passed, 351 tests | Types, lint, restrictions, complexity, cycles, duplication, behavior |
+| `pnpm check` | Passed, 352 tests | Types, lint, restrictions, complexity, cycles, duplication, behavior |
 | `pnpm build`, `pnpm package`, `pnpm package:verify` | Passed | Node build; macOS ARM64 and Linux ARM64 executables with verified digests |
 | `pnpm probe:lifecycle` | Passed | Pi 0.85.1 extension events |
 | `pnpm probe:docker` | 20 of 20 | One command from a host reviewer to a direct Codex pane in Docker, review, continuation, drafts, moved panes, controller restart, completion, npm Claude Code, repeated `SessionStart` before a stop, after it and after detach; one notice each for an agent killed in its container, a killed Docker client, a stopped container and a removed one |
@@ -105,12 +105,14 @@ All runs are from December 23, 2026. Counts are passed checks. The number of che
 
 | Probe | Runs, in order |
 | --- | --- |
-| `probe:docker` | 16, 16, 16, **7**, 16, **9**, **4**, 16, 16, then with 20 checks 20, 20, 20 |
-| `probe:native` | 6, 6, 7, 7, 11, 12, 12, 12 |
+| `probe:docker` | 16, 16, 16, **7**, 16, **9**, **4**, 16, 16, then with 20 checks 20, 20, 20, 20 |
+| `probe:native` | 6, 6, 7, 7, 11, 12, 12, 12, 12 |
 | `probe:linux` | 6, 6, 7, 11, 12, 12 |
 | `real-codex.mjs`, 0.179.0 | 19, 19, 19, 19, 19 |
 | `real-codex.mjs`, 0.180.0 | 19, **18**, **0**, **0**, 19, 19 |
 | `real-codex-host.mjs`, 0.180.0 | **2**, **2**, 8, 8, 8 |
+| `probe:daemon`, 0.180.0, after the merge | **6**, 18 |
+| `probe:thread`, after the merge | **4**, 9, 9 |
 
 The runs in bold failed:
 
@@ -120,5 +122,7 @@ The runs in bold failed:
 - Codex 0.180.0 in Docker, 18 checks (19:08): the probe typed a command at the moment a notice was typed into the same prompt. This is inferred from the controller's state. The probe detaches each worker first.
 - Codex 0.180.0 in Docker, twice 0 checks (19:15): the npm download inside the container exceeded three minutes.
 - Codex 0.180.0 on the host, twice 2 checks (18:46, 18:49): the footer of Codex wrapped at 80 columns and the prompt was not recognized. This was a defect of RoboNanny, covered by [receiver.test.ts](../../test/receiver.test.ts).
+- `probe:thread`, 4 checks: a failed turn was not reported. It fits a race that was a defect of RoboNanny: Codex announces an idle thread before it records the end of the turn, and RoboNanny waited for another event. The run did not show the race itself. It is reproduced by [thread-observation.test.ts](../../test/thread-observation.test.ts).
+- `probe:daemon`, 6 checks: the probe expected that one of two simultaneous notices can fail. Both arrive.
 
 One run of `real-codex.mjs` with 0.179.0 passed its 19 checks and exited with an error, because Docker had not finished removing the container. An early version of that probe reported 15 of 19 with 0.179.0: RoboNanny did not recognize a conversation without a title, a configured effort, a title with a middle dot, and a pasted notice. Its log was not kept.

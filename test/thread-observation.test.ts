@@ -209,3 +209,22 @@ virtualTest(
   }),
   "50 millis"
 )
+virtualTest(
+  "a turn whose end is recorded only after the thread became idle is still reported once",
+  Effect.gen(function* () {
+    const { begin, changed, pastes, threads } = yield* setup
+    yield* begin("chosen", 2)
+    const thread = threads.get("chosen")
+    assert.ok(thread !== undefined)
+    // Codex announces the idle thread first. Nothing announces the recorded end.
+    thread.status = { type: "idle" }
+    yield* changed("chosen")
+    yield* Effect.sleep("3 seconds")
+    assert.equal(pastes().length, 0)
+    for (const turn of thread.turns) if (turn.status === "inProgress") turn.status = "failed"
+    yield* Effect.sleep("20 seconds")
+    assert.equal(pastes().length, 1)
+    assert.match(pastes()[0]?.text ?? "", /Turn ended \(failed\)/u)
+  }),
+  "50 millis"
+)
