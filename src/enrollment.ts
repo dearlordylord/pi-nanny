@@ -42,33 +42,38 @@ export const runtimeHook = Effect.fn("runtimeHook")(function* (configPath: strin
   )
   const hook = yield* Schema.decodeUnknownEffect(Hook)(raw)
   if (!selectedSession(config.logicalSessionId, hook.session_id)) return
+  const identity = yield* runtimeIdentity(yield* ancestor(config.kind, process.ppid), config.containerId)
+  yield* reportHook(
+    { ...config, identity, logicalSessionId: hook.session_id, transcriptPath: hook.transcript_path },
+    hook
+  )
+})
+const outcomes: Readonly<Record<string, "completed" | "failed">> = { Stop: "completed", StopFailure: "failed" }
+export const reportHook = Effect.fn("reportHook")(function* (instance: RegisteredInstance, hook: typeof Hook.Type) {
+  const { hook_event_name: name } = hook
+  const register = client({ op: "register", instance })
+  if (name === "SessionStart") return yield* Effect.asVoid(register)
+  const outcome = outcomes[name]
+  if (outcome === undefined && name !== "UserPromptSubmit")
+    return yield* new EnrollmentError({ message: "Unsupported runtime hook" })
   const attribution = {
     sessionId: hook.session_id,
     transcriptPath: hook.transcript_path,
     runId: hook.turn_id ?? hook.prompt_id
   }
-  const identity = yield* runtimeIdentity(yield* ancestor(config.kind, process.ppid), config.containerId)
-  if (hook.hook_event_name === "SessionStart") {
-    yield* client({
-      op: "register",
-      instance: { ...config, identity, logicalSessionId: hook.session_id, transcriptPath: hook.transcript_path }
-    })
-    return
-  }
-  if (hook.hook_event_name === "UserPromptSubmit") {
-    yield* client({ op: "hook", id: config.id, origin: identity, event: { type: "start", attribution } })
-    return
-  }
-  if (hook.hook_event_name === "Stop" || hook.hook_event_name === "StopFailure") {
-    yield* client({
-      op: "hook",
-      id: config.id,
-      origin: identity,
-      event: { type: "stop", attribution, outcome: hook.hook_event_name === "StopFailure" ? "failed" : "completed" }
-    })
-    return
-  }
-  return yield* Effect.fail(new EnrollmentError({ message: "Unsupported runtime hook" }))
+  const report = client({
+    op: "hook",
+    id: instance.id,
+    origin: instance.identity,
+    event: outcome === undefined ? { type: "start", attribution } : { type: "stop", outcome, attribution }
+  })
+  // A restarted controller knows nobody. Every hook identifies its agent as fully as SessionStart does.
+  yield* report.pipe(
+    Effect.catchIf(
+      ({ message }) => message.includes("Unknown registration"),
+      () => Effect.andThen(register, report)
+    )
+  )
 })
 const startTickIndex = 19
 const runtimeIdentity = Effect.fn("runtimeIdentity")(function* (pid: number, containerId: string | undefined) {
