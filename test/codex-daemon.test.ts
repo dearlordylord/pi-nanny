@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Fiber, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { CodexDaemon, CodexDaemonLive } from "../src/codex-daemon.js"
+import { CodexDaemon, CodexDaemonLive, TurnId } from "../src/codex-daemon.js"
 import type { DaemonThread } from "../src/model.js"
 import { refusal, serveDaemon, statusChanged, threadId, turn } from "./codex-server.js"
 import type { Answer } from "./codex-server.js"
@@ -161,6 +161,87 @@ effectTest(
     )
     yield* Effect.sleep("30 millis")
     assert.equal(daemon.clients.size, 0)
+  })
+)
+
+effectTest(
+  "a turn is started with the text and its marker, and with no setting of the thread",
+  Effect.gen(function* () {
+    const daemon = yield* serveDaemon({
+      "turn/start": () => ({ result: { turn: { ...turn, id: "t2", status: "inProgress", completedAt: null } } })
+    })
+    assert.equal(yield* (yield* open(daemon.thread)).startTurn("Read this", "m1"), "t2")
+    assert.deepEqual(daemon.received.at(-1)?.params, {
+      threadId,
+      input: [{ type: "text", text: "Read this" }],
+      clientUserMessageId: "m1"
+    })
+  })
+)
+effectTest(
+  "a slow start is waited for, and only the end of its connection loses the reply",
+  Effect.gen(function* () {
+    const slow: { id?: number | undefined } = {}
+    const daemon = yield* serveDaemon({
+      "turn/start": ({ id }) => {
+        slow.id = id
+        return undefined
+      }
+    })
+    const connection = yield* open(daemon.thread)
+    for (const ending of ["reply", "disconnect"]) {
+      const pending = yield* Effect.forkScoped(reasonOf(connection.startTurn("Read this", "m1")))
+      for (let elapsed = 0; elapsed < 10; elapsed += 5) {
+        yield* TestClock.withLive(Effect.sleep("30 millis"))
+        yield* TestClock.adjust("5 seconds")
+      }
+      assert.equal(pending.pollUnsafe(), undefined)
+      if (ending === "reply") daemon.say({ id: slow.id, result: { turn } })
+      else for (const client of daemon.clients) client.terminate()
+      assert.match(yield* TestClock.withLive(Fiber.join(pending)), ending === "reply" ? /^Success$/u : /^Lost: /u)
+    }
+  }).pipe(Effect.provide(TestClock.layer()))
+)
+const spoken = (clientId: string | null) => ({ type: "userMessage", id: `i-${clientId}`, clientId, content: [] })
+effectTest(
+  "a marker is found on any page of its own turn, and in no other turn",
+  Effect.gen(function* () {
+    const daemon = yield* serveDaemon({
+      "thread/items/list": ({ params }) => {
+        if (params?.["turnId"] !== "t1") return { result: { data: [], nextCursor: null } }
+        return params["cursor"] === "next"
+          ? { result: { data: [{ item: spoken("m1") }], nextCursor: null } }
+          : { result: { data: [{ item: spoken(null) }, { item: { type: "reasoning" } }], nextCursor: "next" } }
+      }
+    })
+    const connection = yield* open(daemon.thread)
+    assert.equal(yield* connection.turnHolds(TurnId.make("t1"), "m1"), true)
+    assert.equal(yield* connection.turnHolds(TurnId.make("t1"), "m2"), false)
+    assert.equal(yield* connection.turnHolds(TurnId.make("t2"), "m1"), false)
+  })
+)
+effectTest(
+  "a legacy thread without paged items shows the same markers",
+  Effect.gen(function* () {
+    const daemon = yield* serveDaemon({
+      "thread/items/list": () => refusal(-32601, "thread/items/list is not supported yet"),
+      "thread/turns/list": ({ params }) => ({
+        result: {
+          data: [
+            { ...turn, id: "t2", items: [] },
+            { ...turn, items: params?.["itemsView"] === "full" ? [spoken(null), spoken("m1")] : [] }
+          ]
+        }
+      })
+    })
+    const connection = yield* open(daemon.thread)
+    assert.deepEqual(
+      (yield* connection.recentTurns).map(({ id }) => id),
+      ["t2", "t1"]
+    )
+    assert.equal(yield* connection.turnHolds(TurnId.make("t1"), "m1"), true)
+    assert.equal(yield* connection.turnHolds(TurnId.make("t1"), "m2"), false)
+    assert.equal(yield* connection.turnHolds(TurnId.make("t2"), "m1"), false)
   })
 )
 

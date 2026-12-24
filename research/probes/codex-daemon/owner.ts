@@ -17,6 +17,7 @@ const Started = Schema.Struct({
 })
 const Turn = Schema.Struct({ turn: Schema.Struct({ id: Schema.String, status: Schema.String }) })
 const TurnCompleted = Schema.Struct({ method: Schema.Literal("turn/completed"), params: Turn })
+const Turns = Schema.Struct({ data: Schema.Array(Turn.fields.turn) })
 const Question = Schema.Struct({
   id: Schema.Number,
   method: Schema.String,
@@ -76,10 +77,17 @@ export const connectOwner = Effect.fn("connectOwner")(function* (
   yield* send({ method: "initialized" })
   return {
     userAgent,
-    startThread: (cwd: string) =>
+    startThread: (cwd: string, config: object = {}) =>
       request(
         "thread/start",
-        { cwd, model: "fixture", modelProvider: "fixture", approvalPolicy: "never", sandbox: "danger-full-access" },
+        {
+          cwd,
+          model: "fixture",
+          modelProvider: "fixture",
+          approvalPolicy: "never",
+          sandbox: "danger-full-access",
+          config
+        },
         Started
       ).pipe(Effect.map((started) => started.thread.id)),
     startTurn: (threadId: string, step: Step, overrides: object = {}) =>
@@ -88,6 +96,10 @@ export const connectOwner = Effect.fn("connectOwner")(function* (
         { threadId, input: [{ type: "text", text: JSON.stringify(step) }], ...overrides },
         Turn
       ).pipe(Effect.map((started) => started.turn.id)),
+    latestTurn: (threadId: string) =>
+      request("thread/turns/list", { threadId, limit: 1, itemsView: "notLoaded" }, Turns).pipe(
+        Effect.map(({ data: [turn] }) => turn)
+      ),
     turnEnd: (turnId: string) =>
       received("turn end", TurnCompleted, (frame) => frame.params.turn.id === turnId).pipe(
         Effect.map((frame) => frame.params.turn.status)

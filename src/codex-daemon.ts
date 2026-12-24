@@ -45,6 +45,13 @@ const Item = Schema.Union([
 ])
 const Items = Schema.Struct({ data: Schema.Array(Schema.Struct({ item: Item })) })
 const TurnItems = Schema.Struct({ data: Schema.Array(Schema.Struct({ items: Schema.Array(Item) })) })
+const Marker = Schema.Struct({ clientId: Schema.optional(Schema.NullOr(Schema.String)) })
+const MarkerPage = Schema.Struct({
+  data: Schema.Array(Schema.Struct({ item: Marker })),
+  nextCursor: Schema.optional(Schema.NullOr(Schema.String))
+})
+const MarkedTurns = Schema.Struct({ data: Schema.Array(Schema.Struct({ id: TurnId, items: Schema.Array(Marker) })) })
+const Started = Schema.Struct({ turn: Schema.Struct({ id: TurnId }) })
 const Frame = Schema.fromJsonString(
   Schema.Union([
     Schema.Struct({ id: Schema.Number, result: Schema.Unknown }),
@@ -62,7 +69,12 @@ export interface ThreadSnapshot {
 }
 export interface ThreadConnection {
   readonly hints: Stream.Stream<void, DaemonError>
+  readonly status: Effect.Effect<ThreadSnapshot["status"], DaemonError>
   readonly snapshot: Effect.Effect<ThreadSnapshot, DaemonError>
+  readonly recentTurns: Effect.Effect<readonly ThreadSnapshot["turn"][], DaemonError>
+  /** Codex answers before the text reaches the conversation. On a busy thread the text joins the running turn. */
+  readonly startTurn: (text: string, marker: string) => Effect.Effect<TurnId, DaemonError>
+  readonly turnHolds: (turnId: TurnId, marker: string) => Effect.Effect<boolean, DaemonError>
   readonly transcript: Effect.Effect<string, DaemonError>
 }
 export class CodexDaemon extends Context.Service<
@@ -74,6 +86,7 @@ const requestTimeout = "5 seconds"
 const probeInterval = "15 seconds"
 const methodNotFound = -32601
 const itemLimit = 50
+const recentTurnLimit = 5
 const itemCharacters = 4000
 const transcriptCharacters = 32000
 
@@ -139,7 +152,7 @@ const open = Effect.fnUntraced(function* ({ daemon, threadId }: DaemonThread) {
         })
       )
   })
-  const request = <A>(method: string, params: object, result: Schema.Codec<A, unknown>) =>
+  const callUntilClosed = <A>(method: string, params: object, result: Schema.Codec<A, unknown>) =>
     Effect.gen(function* () {
       const id = yield* Ref.updateAndGet(serial, (n) => n + 1)
       const reply = yield* Deferred.make<unknown, DaemonError>()
@@ -147,7 +160,6 @@ const open = Effect.fnUntraced(function* ({ daemon, threadId }: DaemonThread) {
       return yield* send({ id, method, params }).pipe(
         Effect.andThen(Deferred.await(reply)),
         Effect.raceFirst(Deferred.await(closed)),
-        Effect.timeoutOrElse({ duration: requestTimeout, orElse: () => Effect.fail(lost) }),
         Effect.ensuring(Ref.update(replies, HashMap.remove(id)))
       )
     }).pipe(
@@ -155,6 +167,10 @@ const open = Effect.fnUntraced(function* ({ daemon, threadId }: DaemonThread) {
       Effect.catchTag("SchemaError", (error) =>
         Effect.fail(new DaemonError({ reason: "Refused", message: `Unrecognized ${method} reply: ${error.message}` }))
       )
+    )
+  const request = <A>(method: string, params: object, result: Schema.Codec<A, unknown>) =>
+    callUntilClosed(method, params, result).pipe(
+      Effect.timeoutOrElse({ duration: requestTimeout, orElse: () => Effect.fail(lost) })
     )
 
   // `codex app-server proxy` outlives its daemon until something is written to it.
@@ -177,15 +193,19 @@ const open = Effect.fnUntraced(function* ({ daemon, threadId }: DaemonThread) {
   )
   yield* send({ method: "initialized" })
 
-  const latestTurn = request("thread/turns/list", { threadId, limit: 1, itemsView: "notLoaded" }, Turns).pipe(
-    Effect.flatMap(({ data: [turn] }) =>
+  const newestTurns = (limit: number) =>
+    request("thread/turns/list", { threadId, limit, itemsView: "notLoaded" }, Turns).pipe(
+      Effect.map(({ data }) => data)
+    )
+  const latestTurn = newestTurns(1).pipe(
+    Effect.flatMap(([turn]) =>
       turn === undefined
         ? Effect.fail(new DaemonError({ reason: "Refused", message: "The thread has no turn yet" }))
         : Effect.succeed(turn)
     )
   )
-  const withNewerStatus = (turn: typeof Turn.Type) =>
-    request("thread/read", { threadId }, Thread).pipe(Effect.map(({ thread }) => ({ status: thread.status, turn })))
+  const status = request("thread/read", { threadId }, Thread).pipe(Effect.map(({ thread }) => thread.status))
+  const withNewerStatus = (turn: typeof Turn.Type) => Effect.map(status, (newer) => ({ status: newer, turn }))
   const snapshot = Effect.flatMap(latestTurn, withNewerStatus)
   const items = (turnId: TurnId) =>
     request("thread/items/list", { threadId, turnId, limit: itemLimit, sortDirection: "desc" }, Items).pipe(
@@ -198,9 +218,36 @@ const open = Effect.fnUntraced(function* ({ daemon, threadId }: DaemonThread) {
           )
       )
     )
+  const pagesHold = (turnId: TurnId, marker: string, cursor?: string): Effect.Effect<boolean, DaemonError> =>
+    request("thread/items/list", { threadId, turnId, cursor, limit: itemLimit, sortDirection: "asc" }, MarkerPage).pipe(
+      Effect.flatMap(({ data, nextCursor }) => {
+        if (data.some(({ item }) => item.clientId === marker)) return Effect.succeed(true)
+        return typeof nextCursor === "string" ? pagesHold(turnId, marker, nextCursor) : Effect.succeed(false)
+      })
+    )
   return {
     hints: Stream.fromQueue(hints),
+    status,
     snapshot,
+    recentTurns: newestTurns(recentTurnLimit),
+    startTurn: (text, marker) =>
+      callUntilClosed(
+        "turn/start",
+        { threadId, input: [{ type: "text", text }], clientUserMessageId: marker },
+        Started
+      ).pipe(Effect.map(({ turn }) => turn.id)),
+    turnHolds: (turnId, marker) =>
+      pagesHold(turnId, marker).pipe(
+        Effect.catchIf(
+          (error) => error.reason === "Unsupported",
+          () =>
+            request("thread/turns/list", { threadId, limit: recentTurnLimit, itemsView: "full" }, MarkedTurns).pipe(
+              Effect.map(({ data }) =>
+                data.some((turn) => turn.id === turnId && turn.items.some((item) => item.clientId === marker))
+              )
+            )
+        )
+      ),
     transcript: Effect.gen(function* () {
       const latest = yield* snapshot
       return transcript(threadId, latest, yield* items(latest.turn.id))

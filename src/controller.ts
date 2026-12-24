@@ -1,9 +1,10 @@
-import { Cause, Data, Effect, Ref } from "effect"
+import { Cause, Data, Effect, Ref, Schedule } from "effect"
 import type {
   AgentKind,
   Attribution,
   Binding,
   Candidate,
+  DaemonThread,
   DeliveryResult,
   Outcome,
   RegisteredInstance,
@@ -21,7 +22,14 @@ export interface ControllerPort {
   readonly ready: (instance: TerminalInstance) => Effect.Effect<void, DeliveryError>
   readonly paste: (instance: TerminalInstance, text: string) => Effect.Effect<void, DeliveryError>
   readonly enter: (instance: TerminalInstance) => Effect.Effect<void, DeliveryError>
+  readonly deliver: (
+    source: RegisteredInstance,
+    target: DaemonThread,
+    text: string,
+    permit: Effect.Effect<void>
+  ) => Effect.Effect<void, DeliveryError>
 }
+const cancellationInterval = "250 millis"
 export type SourceEvent = (
   | { readonly type: "start" | "working" }
   | { readonly type: "stop" | "settled"; readonly outcome: Outcome }
@@ -41,6 +49,7 @@ interface Claim {
   readonly candidate: Candidate
   readonly receiver: SourceState
   readonly key: string
+  readonly serial: number
 }
 interface Model {
   readonly sources: Readonly<Record<string, SourceState>>
@@ -72,6 +81,7 @@ function sourceCurrent(source: SourceState | undefined, claim: Claim): boolean {
     source.registration === claim.state.registration &&
     source.generation === claim.binding.generation &&
     source.activity === claim.state.activity &&
+    source.lastAttempt?.serial === claim.serial &&
     source.binding?.target.id === claim.binding.target.id
   )
 }
@@ -79,8 +89,18 @@ function receiverCurrent(receiver: SourceState | undefined, claim: Claim): boole
   return (
     receiver !== undefined &&
     receiver.registration === claim.receiver.registration &&
-    receiver.activity === claim.receiver.activity
+    (isDaemonThread(receiver.instance) || receiver.activity === claim.receiver.activity)
   )
+}
+/** Codex merges texts that reach one thread together, so only a pane needs a single writer. */
+function occupied(model: Model, target: RegisteredInstance): boolean {
+  return !isDaemonThread(target) && model.occupants.includes(occupantKey(target))
+}
+function attempted(state: SourceState, { generation, target }: Binding, serial: number): SourceState {
+  const claimed = { ...state, candidate: undefined }
+  if (!isDaemonThread(target)) return { ...claimed, lastAttempt: { serial, generation, result: { _tag: "Attached" } } }
+  const result: DeliveryResult = { _tag: "Waiting" }
+  return { ...claimed, lastAttempt: { serial, generation, result }, result }
 }
 export const makeController = (port: ControllerPort, epoch = "fixture") =>
   Effect.gen(function* () {
@@ -109,32 +129,35 @@ export const makeController = (port: ControllerPort, epoch = "fixture") =>
             const receiver = lookup(model.sources, binding.target.id),
               key = occupantKey(binding.target)
             if (receiver === undefined) return [undefined, model]
-            const next = { ...state, candidate: undefined }
-            if (model.occupants.includes(key))
+            if (occupied(model, binding.target))
               return [
                 undefined,
                 {
                   ...model,
                   sources: {
                     ...model.sources,
-                    [id]: { ...next, result: { _tag: "Failed", message: "Target already has a writer" } }
+                    [id]: {
+                      ...state,
+                      candidate: undefined,
+                      result: { _tag: "Failed", message: "Target already has a writer" }
+                    }
                   }
                 }
               ]
+            const serial = model.serial + 1
             return [
-              { state, binding, candidate, receiver, key },
+              { state, binding, candidate, receiver, key, serial },
               {
                 ...model,
+                serial,
                 occupants: [...model.occupants, key],
-                sources: {
-                  ...model.sources,
-                  [id]: { ...next, lastAttempt: { generation: binding.generation, result: { _tag: "Attached" } } }
-                }
+                sources: { ...model.sources, [id]: attempted(state, binding, serial) }
               }
             ]
           })
           if (claim === undefined) return
-          const { binding, candidate, key, state } = claim
+          const { binding, candidate, key, serial, state } = claim
+          const { target } = binding
           const current = Effect.map(Ref.get(ref), (m) => {
             const s = lookup(m.sources, id),
               r = lookup(m.sources, binding.target.id)
@@ -147,34 +170,49 @@ export const makeController = (port: ControllerPort, epoch = "fixture") =>
           const record = (result: DeliveryResult) =>
             Effect.flatMap(current, (valid) =>
               update(id, (s) =>
-                s.registration !== state.registration
+                s.registration !== state.registration || s.lastAttempt?.serial !== serial
                   ? s
                   : {
                       ...s,
-                      lastAttempt:
-                        s.lastAttempt?.generation === binding.generation
-                          ? { generation: binding.generation, result }
-                          : s.lastAttempt,
-                      result: valid ? result : s.result
+                      lastAttempt: { ...s.lastAttempt, result },
+                      result: valid || s.result._tag === "Waiting" ? result : s.result
                     }
               )
             )
-          const handoff = Effect.gen(function* () {
+          const text = notification(state.instance.id, candidate.outcome)
+          const typeInto = Effect.fnUntraced(function* (pane: TerminalInstance) {
             yield* port.verify(state.instance)
-            yield* port.verify(binding.target)
-            yield* port.ready(binding.target)
+            yield* port.verify(pane)
+            yield* port.ready(pane)
             yield* port.verify(state.instance)
-            yield* port.verify(binding.target)
+            yield* port.verify(pane)
             if (!(yield* current)) return
             yield* Ref.set(write, true)
-            yield* port.paste(binding.target, notification(state.instance.id, candidate.outcome))
+            yield* port.paste(pane, text)
             yield* requireCurrent
-            yield* port.verify(binding.target)
+            yield* port.verify(pane)
             yield* requireCurrent
-            yield* port.enter(binding.target)
+            yield* port.enter(pane)
             yield* record({ _tag: "HandedOff", outcome: candidate.outcome })
           })
-          yield* restore(handoff).pipe(
+          const cancelled = current.pipe(
+            Effect.repeat({ until: (valid) => !valid, schedule: Schedule.spaced(cancellationInterval) }),
+            Effect.andThen(Ref.get(write)),
+            Effect.flatMap((sent) =>
+              sent
+                ? Effect.fail(new ControllerError({ message: "Source or binding changed" }))
+                : record({ _tag: "Attached" })
+            )
+          )
+          const permit = Effect.flatMap(current, (valid) => (valid ? Ref.set(write, true) : Effect.never))
+          const send = (thread: DaemonThread) =>
+            port
+              .deliver(state.instance, thread, text, permit)
+              .pipe(
+                Effect.andThen(record({ _tag: "HandedOff", outcome: candidate.outcome })),
+                Effect.raceFirst(cancelled)
+              )
+          yield* restore(isDaemonThread(target) ? send(target) : typeInto(target)).pipe(
             Effect.onExit((exit) =>
               exit._tag === "Success"
                 ? Effect.void
@@ -223,8 +261,6 @@ export const makeController = (port: ControllerPort, epoch = "fixture") =>
           const { instance } = yield* status(target)
           if (instance.kind === "pi")
             return yield* Effect.fail(new ControllerError({ message: "Pi is not a receiver" }))
-          if (isDaemonThread(instance))
-            return yield* Effect.fail(new ControllerError({ message: "A daemon thread is not a receiver" }))
           const model = yield* Ref.get(ref)
           const cycle = (cursor: string | undefined, seen: readonly string[]): boolean =>
             cursor === undefined

@@ -22,12 +22,12 @@ RoboNanny requires Rex and a controller running on your Mac.
 | --- | --- | --- |
 | [Pi](https://pi.dev/) | Yes | No |
 | Codex CLI, local/direct mode | Yes | Yes |
-| Codex CLI, shared daemon | Yes | No |
+| Codex CLI, shared daemon | Yes | Yes |
 | Claude Code | Yes | Yes |
 
 The same goal-supervision workflow covers every supported worker. Codex CLI and Claude Code can supervise each other or another instance of themselves. Each worker has one supervisor at a time. Self-pairing and notification cycles are rejected.
 
-The controller supports native Mac agents and Docker agents in Rex panes on that Mac. It also observes Codex threads in a shared Codex daemon on that Mac or in one of its Docker containers. Agents on independent remote Rex servers are unsupported. Recognition depends on the agent's process, lifecycle events, and terminal UI. See [setup and runtime requirements](docs/setup.md).
+The controller supports native Mac agents and Docker agents in Rex panes on that Mac. It also supports Codex threads in a shared Codex daemon on that Mac or in one of its Docker containers. Agents on independent remote Rex servers are unsupported. Recognition depends on the agent's process, lifecycle events, and terminal UI. See [setup and runtime requirements](docs/setup.md).
 
 ## Why /goal
 
@@ -64,9 +64,11 @@ nanny detach worker
 
 A notification can start a receiver turn and consume its normal model usage. A stopped worker may have failed or been interrupted. RoboNanny does not judge whether the task succeeded.
 
-The receiver must be idle with an empty, recognized prompt. A busy receiver or draft produces a visible failure. There is no queue or automatic retry. Terminal input is a best-effort handoff, so a successful write does not confirm that the receiving agent processed it.
+A supervisor in a terminal pane must be idle with an empty, recognized prompt. A busy receiver or draft produces a visible failure. There is no queue or automatic retry. Terminal input is a best-effort handoff, so a successful write does not confirm that the receiving agent processed it.
 
-Registrations and attachments stay in memory. After a controller restart, register and attach the agents again. RoboNanny does not launch agents or assign their tasks.
+A supervisor thread in a shared Codex daemon gets its notification through the daemon, and a draft in its window stays untouched. While the thread is busy or not loaded, the notification waits in the controller's memory. RoboNanny confirms that the text reached the conversation and sends it again if Codex dropped it, up to three times in all. A worker that resumes or is detached cancels its waiting notification.
+
+Registrations, attachments, and waiting notifications stay in memory. After a controller restart, register and attach the agents again. RoboNanny does not launch agents or assign their tasks.
 
 ## Adding another agent
 

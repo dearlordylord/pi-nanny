@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import { Data, Effect, Exit, Ref, Scope } from "effect"
 import { CodexDaemon } from "./codex-daemon.js"
 import { makeController } from "./controller.js"
-import type { SourceEvent } from "./controller.js"
+import type { ControllerPort, SourceEvent } from "./controller.js"
 import { openThread } from "./daemon-worker.js"
 import type { ThreadWatch } from "./daemon-worker.js"
 import { Identity } from "./identity.js"
@@ -56,7 +56,13 @@ export const makeService = Effect.gen(function* () {
       if (isDaemonThread(instance)) yield* (yield* watchOf(instance.id)).verify
       else yield* identity.verify(instance)
     })
-  const controller = yield* makeController(receiverPort(rex, verify), randomUUID())
+  const deliver = (...[source, target, text, permit]: Parameters<ControllerPort["deliver"]>) => {
+    const stopped = verify(source).pipe(
+      Effect.retry({ while: (error) => error._tag === "DaemonError" && error.reason === "Lost" })
+    )
+    return Effect.flatMap(watchOf(target.id), (watch) => watch.deliver(text, Effect.andThen(stopped, permit)))
+  }
+  const controller = yield* makeController(receiverPort(rex, verify, deliver), randomUUID())
   const current = (entry: Listener) =>
     Effect.map(get(entry.instance.id), (row) => (row?._tag === "Pane" && row.token === entry.token ? row : undefined))
   const update = (entry: Listener, f: (row: Listener) => Listener) =>

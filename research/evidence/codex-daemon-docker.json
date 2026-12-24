@@ -10,6 +10,11 @@
     "approval and user input pause a turn without a report",
     "turns that end together are each handed off or visibly failed",
     "a turn that ends while the observer is cut off is reported once after it reconnects",
+    "a supervisor enrolls itself from its own thread and is told of a stop while idle",
+    "a notice waits for a busy supervisor",
+    "a notice whose turn is interrupted before it arrives is sent again",
+    "two workers that stop together both reach the supervisor",
+    "a connection lost while a notice waits, or right after it was sent, costs and repeats nothing",
     "a daemon killed in mid-turn is reported as one interruption, and the resumed thread is followed",
     "a busy supervisor gets no paste, and the failure shows",
     "detach and remove stop the reports and the observation",
@@ -20,9 +25,10 @@
       "result": "HandedOff"
     },
     {
-      "result": "HandedOff"
+      "result": "Failed",
+      "message": "Target already has a writer"
     }
   ],
-  "fixtureRequests": 23,
+  "fixtureRequests": 41,
   "externalModelRequests": 0
 }

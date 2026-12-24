@@ -1,71 +1,10 @@
 import assert from "node:assert/strict"
-import { Cause, Effect, Fiber } from "effect"
-import { TestClock } from "effect/testing"
+import { Effect, Fiber } from "effect"
 import { CodexDaemon, CodexDaemonLive } from "../src/codex-daemon.js"
-import type { DaemonThread, TerminalInstance } from "../src/model.js"
-import { makeService } from "../src/service.js"
 import { clientTimeout } from "../src/transport.js"
 import { serveDaemon } from "./codex-server.js"
-import { active, daemonFixture, idle, turn } from "./daemon-fixture.js"
-import { effectTest } from "./effect-test.js"
-import { rexFixture } from "./rex-fixture.js"
-
-const worker: DaemonThread = {
-  id: "worker",
-  kind: "codex",
-  daemon: { socketPath: "/fixture/daemon.sock" },
-  threadId: "01a2a3b9-0000-7273-8aeb-000000000001"
-}
-const other: DaemonThread = { ...worker, id: "other", threadId: "01a2a3b9-0000-7273-8aeb-000000000002" }
-const supervisor: TerminalInstance = {
-  id: "supervisor",
-  kind: "claude",
-  address: { server: "local", sessionId: "session:test", blockId: "block:supervisor" },
-  identity: { _tag: "Native", pid: 1, start: "start", executable: "/claude", tty: "tty1" }
-}
-const pass = (milliseconds: number, step = 50) =>
-  Effect.gen(function* () {
-    for (let elapsed = 0; elapsed <= milliseconds; elapsed += step) {
-      for (let turns = 0; turns < 5; turns += 1)
-        yield* Effect.callback<void>((resume) => {
-          setImmediate(() => resume(Effect.void))
-        })
-      if (elapsed < milliseconds) yield* TestClock.adjust(step)
-    }
-  })
-const settle = pass(0)
-
-function setup(
-  hooks: {
-    readonly verify?: (instance: TerminalInstance) => Effect.Effect<void>
-    readonly codex?: CodexDaemon["Service"]
-  } = {}
-) {
-  return Effect.gen(function* () {
-    const daemon = daemonFixture()
-    const rex = rexFixture({ codex: daemon.codex, ...hooks })
-    rex.statuses.set("block:supervisor", [{ state: "idle", updated_at: "0", app: "claude-code", owner: { pid: 1 } }])
-    const service = yield* Effect.provide(makeService, rex.layer)
-    const notifications = () =>
-      rex.requests.flatMap(({ operation }) =>
-        operation.type === "paste" ? [/\[nanny (.*?)\] Source stopped \((.*?)\)/u.exec(operation.data)?.slice(1)] : []
-      )
-    const enters = () => rex.requests.filter(({ operation }) => operation.type === "enter").length
-    yield* service.register(supervisor)
-    const supervise = (thread: DaemonThread) =>
-      Effect.andThen(service.register(thread), service.controller.attach(thread.id, "supervisor"))
-    return { daemon, rex, service, notifications, enters, supervise }
-  })
-}
-const daemonTest = (name: string, effect: Parameters<typeof effectTest>[1]) =>
-  effectTest(name, Effect.provide(effect, TestClock.layer()))
-function assertFailure(effect: Effect.Effect<unknown, unknown>, pattern: RegExp) {
-  return Effect.gen(function* () {
-    const result = yield* Effect.exit(effect)
-    assert.ok(result._tag === "Failure")
-    assert.match(Cause.pretty(result.cause), pattern)
-  })
-}
+import { active, idle, turn } from "./daemon-fixture.js"
+import { assertFailure, daemonTest, other, pass, settle, setup, supervisor, worker } from "./daemon-setup.js"
 
 daemonTest(
   "two threads on one daemon each notify only for their own turns",
@@ -391,7 +330,7 @@ daemonTest(
     yield* daemon.store(worker.threadId, active, turn("t1", "inProgress"))
     yield* daemon.store(other.threadId, active, turn("o1", "inProgress"))
     yield* supervise(worker)
-    yield* assertFailure(service.controller.attach("supervisor", "worker"), /not a receiver/)
+    yield* assertFailure(service.controller.attach("supervisor", "worker"), /cycle/)
     for (const type of ["stop", "settled"] as const)
       yield* assertFailure(service.event("worker", { type, outcome: "completed" }), /no hook events/)
     yield* assertFailure(service.register({ ...other, id: "worker" }), /another live/)
