@@ -112,7 +112,7 @@ If you press Esc in Claude, the `Stop` hook does not run. Claude reports `idle`,
 
 ### A supervisor in a shared Codex daemon
 
-If the supervisor is a thread in a shared Codex daemon, the controller talks to the daemon instead of typing into a pane. A busy supervisor delays the notice and does not lose it.
+If the supervisor is a thread in a shared Codex daemon, the controller talks to the daemon instead of typing into a pane. A busy supervisor delays the notice and does not lose it. The notice needs a moment between turns. Codex's own `/goal` starts each turn as soon as the last one ends, so do not run it in the supervising thread.
 
 ```mermaid
 sequenceDiagram
@@ -145,7 +145,7 @@ sequenceDiagram
 | The worker resumes while its notice waits | The notice is dropped, and no failure is recorded. The next stop sends a new one. |
 | The worker resumes after its notice was sent and before it was seen in the conversation | `Unknown`. |
 | The thread is not loaded, for example after a daemon restart | `Waiting`, until an open Codex window reconnects or you resume the thread. |
-| Codex refuses the notice, for example while it prepares to restart | `Waiting` for about a minute of refusals, then `Unknown` with the reason. |
+| Codex refuses the notice, for example while it prepares to restart | `Waiting` for about a minute and a half of refusals, then `Unknown` with the reason. |
 | Codex drops the notice three times, for example because a prompt hook blocks it | `Unknown`. |
 | You remove the turn that took the notice before it was seen there | `Unknown`. It is not sent again. |
 
