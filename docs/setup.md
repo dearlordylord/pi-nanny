@@ -77,7 +77,7 @@ A repeated `SessionStart` from the same process, pane and conversation keeps the
 
 ### Codex CLI
 
-Use local/direct execution. The qualified Codex runtime supports `codex --no-daemon`. Shared daemon and remote hooks cannot prove which client pane they belong to.
+Use local/direct execution. The qualified Codex runtime supports `codex --no-daemon`. For a thread in a shared daemon, follow [the next section](#codex-in-a-shared-daemon) instead.
 
 Enable hooks in that pane's Codex configuration:
 
@@ -117,6 +117,44 @@ Merge the following events into that runtime's `hooks.json` under its `CODEX_HOM
 ```
 
 Keep hook configuration scoped to the intended pane. Two Codex instances that share one `CODEX_HOME` also share its hook configuration. Use separate runtime configurations when those panes need different registration IDs. Approve the configured hook commands through Codex's normal trust flow.
+
+### Codex in a shared daemon
+
+A thread in a shared Codex daemon can be a worker or a supervisor. The daemon's hooks cannot identify one thread's terminal, so this setup uses no hooks and no Rex address. Each thread registers itself.
+
+Create `worker.json` with the absolute path of the daemon's control socket:
+
+```json
+{
+  "id": "worker",
+  "kind": "codex",
+  "daemon": {
+    "socketPath": "/Users/you/.codex/app-server-control/app-server-control.sock"
+  }
+}
+```
+
+For a daemon in a Docker container, give the socket path inside the container. Add `containerId` with the full 64-character container ID to `daemon`. The controller runs `codex app-server proxy` through `docker exec`, so the container's default user needs `codex` on its `PATH` and access to the socket.
+
+Ask the worker to run this command in its main conversation:
+
+```sh
+nanny enroll /absolute/path/worker.json
+```
+
+Codex tells each command which thread runs it, and `nanny enroll` registers that thread. Commands get their environment from the daemon, so `nanny` must be on the `PATH` of the shell that starts the daemon. A login profile that replaces `PATH` must include it too. Set `NANNY_URL` there too if you use it, as a [Docker agent](#docker-agents) must. The command needs network access to the controller. Approve it if the Codex sandbox asks.
+
+For a supervisor, create `reviewer.json` in the same form with `"id": "reviewer"`, and ask the supervising thread to enroll with it. The worker and the supervisor can share one daemon, use different ones, or run on different sides: a thread can supervise an agent in a Rex pane, and the reverse.
+
+The supervisor is notified when a turn completes, fails, or is interrupted. A worker that waits for an approval or an answer has not stopped, so it sends no notification. `nanny capture worker` shows the wait.
+
+RoboNanny does not know which Rex pane displays the thread. It types nothing to such a worker, and `nanny continue` is refused. In the supervisor's goal, name the pane to use for the next instruction.
+
+A supervising thread gets each notification as a message in its conversation. It runs with the thread's own settings, and its approval requests appear in the thread's window. After a daemon restart, notifications wait until the thread is loaded again. An open Codex window does that when it reconnects. Otherwise, resume the thread in Codex.
+
+The controller reconnects after the daemon restarts, however long that takes. A stop that it missed is reported then. The registration ends with `nanny remove` or with the controller.
+
+A new conversation is a new thread. Run `nanny remove` with its registration ID, then enroll and attach again. Until then, a supervisor's notifications keep going to the old thread.
 
 ### Claude Code
 
@@ -176,11 +214,11 @@ Attachment takes effect on the worker's next stop. The receiver needs an idle, e
 
 `nanny attach` records no goal file. Tell the supervising agent the goal and point it to [reviewing a stop](supervise.md#review-a-stop). It is also told once when the worker [is lost](supervise.md#when-the-worker-is-lost).
 
-Detach with `nanny detach worker`. Pi also supports `/nanny attach reviewer`, `/nanny status`, and `/nanny detach` inside its TUI.
+Detach with `nanny detach worker`. `nanny remove worker` also deletes the registration. Pi also supports `/nanny attach reviewer`, `/nanny status`, and `/nanny detach` inside its TUI.
 
 ## Observe a daemon-backed Codex thread
 
-Codex clients that share a daemon have no verifiable terminal of their own, so `nanny supervise` refuses them. An agent can still observe one of their threads without joining it:
+Codex clients that share a daemon have no verifiable terminal of their own, so `nanny supervise` refuses them. A thread can [enroll itself](#codex-in-a-shared-daemon). A reviewer in a Rex pane can also observe one without a configuration file:
 
 1. The worker offers its thread by running this in its own shell. Codex sets `CODEX_THREAD_ID` there.
 

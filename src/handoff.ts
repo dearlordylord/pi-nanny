@@ -3,13 +3,14 @@ import type { Claim } from "./controller-state.js"
 import { WithheldError } from "./delivery.js"
 import type { DeliveryApi, Submission } from "./delivery.js"
 import { explain } from "./explain.js"
+import { isDaemonThread } from "./model.js"
 import type { DeliveryResult, Participant } from "./model.js"
 import type { ObservationApi } from "./observation.js"
 // An older notification held the prompt. It was submitted, and the current one follows.
 class PrecededError extends Data.TaggedError("PrecededError")<{ readonly message: string }> {}
 class GoneError extends Data.TaggedError("GoneError")<{ readonly message: string }> {}
 export interface HandoffServices {
-  readonly observation: Pick<ObservationApi, "verify">
+  readonly observation: Pick<ObservationApi, "verify" | "resting">
   readonly delivery: DeliveryApi
 }
 // Whether the prompt still holds text that an earlier attempt pasted.
@@ -51,12 +52,14 @@ export const handoff = <E>({ delivery, observation }: HandoffServices, claim: Cl
     const { ended, instance } = claim.state
     const { target } = claim.binding
     // An ended worker stays ended, and its identity can no longer be verified.
-    const verified = ended === undefined ? observation.verify(instance) : Effect.void
+    const verified = ended === undefined ? observation.resting(instance) : Effect.void
     yield* verified
     if (!(yield* holdsLeftover(delivery, claim))) {
       if (yield* freePrompt(delivery, target, submission.text)) return yield* delivery.finish(target, submission)
       yield* verified
-      return yield* delivery.submit(target, submission)
+      // A thread can turn busy after the check and take the text much later, so the worker is looked at again then.
+      const confirm = isDaemonThread(target) ? Effect.andThen(verified, submission.confirm) : submission.confirm
+      return yield* delivery.submit(target, { ...submission, confirm })
     }
     yield* verified
     const text = claim.leftover?.text ?? ""

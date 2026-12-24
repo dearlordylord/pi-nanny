@@ -4,7 +4,7 @@ import { Argument, Command, Flag } from "effect/cli"
 import { AppServerLive } from "./app-server.js"
 import { listAgents, printProcess, processExists, writeMarker } from "./container-helper.js"
 import { doctor } from "./discovery.js"
-import { nativeIdentity, runtimeHook } from "./enrollment.js"
+import { daemonWorker, nativeIdentity, runtimeHook } from "./enrollment.js"
 import { ancestorKinds, findAncestor, inspectProcess } from "./process-tree.js"
 import { guard } from "./guard.js"
 import { prepareHooks } from "./hooks.js"
@@ -13,7 +13,9 @@ import type { Request } from "./http.js"
 import { ending, IdentityLive } from "./identity.js"
 import { ObservedThread, RegisteredInstance } from "./model.js"
 import { ObserversLive } from "./observers.js"
-import { RexDeliveryLive } from "./rex-delivery.js"
+import { CodexDaemonLive } from "./codex-daemon.js"
+import { DaemonThreadsLive } from "./daemon-threads.js"
+import { DeliveriesLive } from "./deliveries.js"
 import { RexLive, rexServer } from "./rex.js"
 import { makeService } from "./service.js"
 import { detachWorker, observeThread, SetupControllerLive, SetupFilesLive, stateDirectory, supervise } from "./setup.js"
@@ -190,6 +192,14 @@ const registerCommand = Command.make(
       Effect.flatMap((instance) => send({ op: "register", instance }))
     )
 ).pipe(Command.withDescription("Register an instance from a file"))
+const enrollCommand = Command.make(
+  "enroll",
+  { config: required("config", "File with the ID and the daemon's socket") },
+  ({ config }) => Effect.flatMap(daemonWorker(config), (instance) => send({ op: "register", instance }))
+).pipe(Command.withDescription("Register the shared-daemon Codex thread that runs this command"))
+const removeCommand = Command.make("remove", { worker }, ({ worker: id }) => send({ op: "remove", id })).pipe(
+  Command.withDescription("Delete a registration")
+)
 const attachCommand = Command.make(
   "attach",
   { worker, reviewer: required("reviewer", "Registration ID of the reviewer") },
@@ -210,8 +220,9 @@ const hookCommand = Command.make(
     })
 ).pipe(Command.withDescription("Report one lifecycle event"))
 
-const services = Layer.merge(ObserversLive, RexDeliveryLive).pipe(
-  Layer.provide(Layer.merge(Layer.provideMerge(IdentityLive, RexLive), AppServerLive))
+const services = Layer.merge(ObserversLive, DeliveriesLive).pipe(
+  Layer.provide(DaemonThreadsLive),
+  Layer.provide(Layer.mergeAll(Layer.provideMerge(IdentityLive, RexLive), AppServerLive, CodexDaemonLive))
 )
 const port = Argument.Int("port").pipe(
   Argument.withSchema(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: maximumPort }))),
@@ -262,6 +273,8 @@ const nanny = Command.make("nanny").pipe(
     prepareHooksCommand,
     runtimeHookCommand,
     registerCommand,
+    enrollCommand,
+    removeCommand,
     attachCommand,
     hookCommand,
     serveCommand,

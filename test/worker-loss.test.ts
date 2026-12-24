@@ -7,7 +7,7 @@ import { IdentityError } from "../src/identity.js"
 import type { Ending, RegisteredInstance } from "../src/model.js"
 import { ObserversLive } from "../src/observers.js"
 import { makeService } from "../src/service.js"
-import { rexFixture } from "./rex-fixture.js"
+import { noDaemon, rexFixture } from "./rex-fixture.js"
 import { observedThread, reviewer, threadServer } from "./thread-server.js"
 const worker: RegisteredInstance = {
   ...reviewer,
@@ -440,7 +440,7 @@ virtualTest(
     const rex = rexFixture()
     const thread = observedThread("chosen")
     yield* server.begin("chosen", 1)
-    const observers = ObserversLive.pipe(Layer.provide(Layer.merge(server.layer, rex.layer)))
+    const observers = ObserversLive.pipe(Layer.provide(Layer.mergeAll(server.layer, rex.layer, noDaemon)))
     const context = yield* Layer.build(Layer.merge(rex.layer, observers))
     const service = yield* Effect.provide(makeService, context)
     rex.statuses.set(reviewerPane, [{ state: "idle", updated_at: "0", app: "claude-code", owner: { pid: 1 } }])

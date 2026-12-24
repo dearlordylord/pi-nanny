@@ -1,7 +1,7 @@
 import { isEnding, isTerminal } from "./model.js"
 import type { Outcome, Participant, RegisteredInstance, SourceState } from "./model.js"
 import type { Activity, ObservationEvent } from "./observation.js"
-import { atPrompt } from "./runtime.js"
+import { atPrompt, stopped } from "./runtime.js"
 // Reads a turn's end or start out of what an agent reports about itself.
 type SourceOutcome = Outcome | undefined
 export type WaitingEvent = Extract<ObservationEvent, { readonly type: "waiting" }>
@@ -62,3 +62,15 @@ export const handledStop = ({ candidate, deferred, lastAttempt, result, reviewed
   lastAttempt?.result._tag !== "Attached" &&
   (reviewed === true || result._tag === "HandedOff" || result._tag === "Unknown")
 export const outcomeOf = (state: string): Outcome => waitingOutcome(state, true, undefined, "terminal") ?? "unknown"
+export interface Phase {
+  readonly phase: "working" | "review-required" | "awaiting-activity" | "blocked"
+  readonly message?: string
+  readonly review?: string
+}
+export function workerPhase(state: string | undefined, { continuation }: SourceState): Phase {
+  if (state === "working" || state === "background") return { phase: "working" }
+  if (continuation !== undefined)
+    return { phase: "awaiting-activity", message: `Input was ${continuation._tag}; the worker has not started a turn` }
+  if (state !== undefined && stopped.includes(state)) return { phase: "review-required" }
+  return { phase: "blocked", message: `Worker reports ${state ?? "no single status"}` }
+}

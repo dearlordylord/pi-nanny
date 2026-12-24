@@ -28,7 +28,7 @@ import {
 import type { Model } from "./controller-state.js"
 import type { DeliveryError, WithheldError } from "./delivery.js"
 import { explain } from "./explain.js"
-import { acceptsInput } from "./model.js"
+import { acceptsInput, isDaemonThread, isTerminal } from "./model.js"
 import { failure, freePrompt, handoff, nextLeftover } from "./handoff.js"
 import type { HandoffServices } from "./handoff.js"
 import type { Goal } from "./goal.js"
@@ -119,7 +119,7 @@ export const makeController = (services: HandoffServices, epoch = "fixture") =>
           const caller = yield* status(reviewer)
           if (source.binding?.target.id !== reviewer || (yield* currentReview(id)) !== token)
             return yield* Effect.fail(new ControllerError({ message: "Stale review or reviewer binding" }))
-          const key = delivery.route(source.instance)
+          const key = acceptsInput(source.instance) ? delivery.route(source.instance) : undefined
           if (key === undefined)
             return yield* Effect.fail(
               new ControllerError({ message: "Worker is observation-only; no verified delivery route exists" })
@@ -183,7 +183,7 @@ export const makeController = (services: HandoffServices, epoch = "fixture") =>
       )
     const noticeText = (
       { instance, registration }: SourceState,
-      { goal }: Binding,
+      { goal, target }: Binding,
       { outcome }: Candidate,
       id: string
     ) =>
@@ -191,7 +191,7 @@ export const makeController = (services: HandoffServices, epoch = "fixture") =>
         worker: instance.id,
         outcome,
         goal: goal?.path,
-        continues: acceptsInput(instance),
+        continues: acceptsInput(instance) && isTerminal(target),
         replaced: id === registration
       })
     const deliver = (id: string, expected: Candidate) =>
@@ -246,7 +246,7 @@ export const makeController = (services: HandoffServices, epoch = "fixture") =>
         const { leftovers } = yield* Ref.get(ref)
         if (lookup(leftovers, delivery.route(target) ?? "") !== undefined) return
         yield* freePrompt(delivery, target, text)
-        if (over === undefined) yield* observation.verify(instance)
+        if (over === undefined) yield* observation.resting(instance)
       })
     // Only a notification refused before any terminal write is deferred. An uncertain write never is.
     const retry = (id: string): Effect.Effect<boolean> =>
@@ -379,8 +379,10 @@ export const makeController = (services: HandoffServices, epoch = "fixture") =>
       event: (id, event) =>
         Effect.gen(function* () {
           const state = yield* status(id)
-          if (event.type === "settled" && state.instance.kind !== "pi")
-            return yield* Effect.fail(new ControllerError({ message: "Only Pi has authoritative settled events" }))
+          if (event.type === "settled" && state.instance.kind !== "pi" && !isDaemonThread(state.instance))
+            return yield* Effect.fail(
+              new ControllerError({ message: "Only Pi and daemon threads have authoritative settled events" })
+            )
           const candidate = "outcome" in event ? { outcome: event.outcome } : undefined
           // A late event of an ended worker must not cancel the news of its end.
           const unended = (f: (state: SourceState) => SourceState) => (s: SourceState) =>

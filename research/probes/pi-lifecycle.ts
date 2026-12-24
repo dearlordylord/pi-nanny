@@ -75,7 +75,7 @@ function observe(scenario: Scenario, root: string) {
     const events: string[] = []
     const notifications: string[] = []
     const controller = yield* makeController({
-      observation: { verify: () => Effect.void },
+      observation: { verify: () => Effect.void, resting: () => Effect.void },
       delivery: terminalDelivery({
         route: (participant) => participant.id,
         verify: () => Effect.void,

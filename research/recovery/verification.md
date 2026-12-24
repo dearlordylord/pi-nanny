@@ -2,17 +2,18 @@
 
 Machine: macOS ARM64, Rex 1.0.1, Docker, Bun 1.3.14. Agent versions are listed [below](#agent-versions). The probes use scripted agents and disposable resources, and call no model. `probe:thread` and `real-codex.mjs` run the real Codex against a local model fixture. [Live trials](#live-trials-with-real-agents) are separate.
 
-The table shows the latest run of each command. [Earlier runs](#history-of-probe-runs), including failed ones, are listed at the end. After the final detach fix, the reviewer reran all 10 thread observation tests, rebuilt both ARM64 packages, verified the manifest and reran all 9 App Server checks on Codex 0.180.0. All passed. The other integration probes last ran before the change to one condition in `dismissed` in [controller-state.ts](../../src/controller-state.ts), which concerns only threads without a delivery route and is covered by [thread-observation.test.ts](../../test/thread-observation.test.ts). `probe:process` last ran at 18:08, before the change to Codex footer recognition.
+The table shows the latest run of each command. [Earlier runs](#history-of-probe-runs), including failed ones, are listed at the end. `probe:linux`, `probe:process`, `real-codex.mjs`, `real-codex-host.mjs` and the live trials ran before shared-daemon supervision was merged into this controller.
 
 | Command | Result | Establishes |
 | --- | --- | --- |
-| `pnpm check` | Passed, 277 tests | Types, lint, restrictions, complexity, cycles, duplication, behavior |
+| `pnpm check` | Passed, 351 tests | Types, lint, restrictions, complexity, cycles, duplication, behavior |
 | `pnpm build`, `pnpm package`, `pnpm package:verify` | Passed | Node build; macOS ARM64 and Linux ARM64 executables with verified digests |
 | `pnpm probe:lifecycle` | Passed | Pi 0.85.1 extension events |
 | `pnpm probe:docker` | 20 of 20 | One command from a host reviewer to a direct Codex pane in Docker, review, continuation, drafts, moved panes, controller restart, completion, npm Claude Code, repeated `SessionStart` before a stop, after it and after detach; one notice each for an agent killed in its container, a killed Docker client, a stopped container and a removed one |
 | `pnpm probe:native` | 12 of 12 | Host pairs in both directions, restart, a killed controller restored by a guard, a notice overtaken by the reviewer's own turn, a pause of Rex that is not a loss, one notice each for a closed pane and a killed worker, none after detach |
 | `pnpm probe:linux` | 12 of 12 | The native pair on Debian with the official Rex Linux server |
 | `pnpm probe:process` | 8 of 8 | Hook and controller identify the same real process under long, spaced and non-ASCII paths, with `COLUMNS=80` and different locales and time zones, on macOS and Linux |
+| `pnpm probe:daemon` | 18 of 18 | A real Codex 0.180.0 daemon with a local model: workers and a supervisor that enroll from their own threads, a busy, interrupted or disconnected supervisor, simultaneous stops, a daemon that is killed |
 | `pnpm probe:thread` | 9 of 9 | Passive observation of a real App Server: two owners, failure, approval, restart, refused continuation |
 
 In the Docker probe the worker received 5 turns for 1 assignment and 4 accepted continuations, and the reviewer received 5 notices. The unrelated conversation received nothing. No continuation was sent after detach.

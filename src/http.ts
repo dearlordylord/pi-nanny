@@ -4,6 +4,7 @@ import type { IncomingMessage } from "node:http"
 import { Cause, Config, Data, Effect, Schema } from "effect"
 import {
   Attribution,
+  DaemonThread,
   InstanceId,
   isTerminal,
   ObservedThread,
@@ -36,7 +37,10 @@ const Request = Schema.Union([
   Schema.Struct({ op: Schema.Literal("doctor") }),
   Schema.Struct({ op: Schema.Literal("review"), id: InstanceId }),
   Schema.Struct({ op: Schema.Literal("reconcile"), id: InstanceId }),
-  Schema.Struct({ op: Schema.Literal("enroll"), instance: Schema.Union([RegisteredInstance, ObservedThread]) }),
+  Schema.Struct({
+    op: Schema.Literal("enroll"),
+    instance: Schema.Union([RegisteredInstance, ObservedThread, DaemonThread])
+  }),
   Schema.Struct({
     op: Schema.Literals(["continue", "assign"]),
     id: InstanceId,
@@ -45,7 +49,7 @@ const Request = Schema.Union([
     origin: VerifiedProcessIdentity,
     text: Schema.String.check(Schema.isNonEmpty())
   }),
-  Schema.Struct({ op: Schema.Literal("register"), instance: RegisteredInstance }),
+  Schema.Struct({ op: Schema.Literal("register"), instance: Schema.Union([RegisteredInstance, DaemonThread]) }),
   Schema.Struct({
     op: Schema.Literal("hook"),
     id: InstanceId,
@@ -62,7 +66,7 @@ const Request = Schema.Union([
   }),
   Schema.Struct({ op: Schema.Literal("announce"), id: InstanceId, after: Schema.optional(Schema.String) }),
   Schema.Struct({
-    op: Schema.Literals(["detach", "status", "capture", "pairing"]),
+    op: Schema.Literals(["detach", "remove", "status", "capture", "pairing"]),
     id: InstanceId,
     registration: Schema.optional(Schema.String)
   })
@@ -122,7 +126,7 @@ function validateRegistration(service: Service, request: Request) {
 }
 type CoreRequest = Exclude<
   Request,
-  { readonly op: "review" | "continue" | "assign" | "enroll" | "reconcile" | "pairing" | "announce" }
+  { readonly op: "review" | "continue" | "assign" | "enroll" | "reconcile" | "pairing" | "announce" | "remove" }
 >
 const goalOf = (service: Service, id: string) =>
   Effect.flatMap(service.controller.status(id), ({ binding }) =>
@@ -189,6 +193,10 @@ function dispatchCore(service: Service, request: CoreRequest, instanceId: string
 }
 function dispatch(service: Service, request: Request, instanceId: string) {
   return Effect.gen(function* () {
+    if (request.op === "remove") {
+      yield* service.controller.status(request.id)
+      return yield* Effect.as(service.remove(request.id), { stored: true })
+    }
     if (request.op === "pairing") return yield* service.pairing(request.id)
     if (request.op === "announce")
       return yield* Effect.as(service.announce(request.id, request.after), { stored: true })

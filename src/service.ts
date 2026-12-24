@@ -4,11 +4,11 @@ import { Data, Effect, Option, Ref, Schedule } from "effect"
 import { makeController } from "./controller.js"
 import type { SourceEvent } from "./controller.js"
 import { Delivery } from "./delivery.js"
-import { isTerminal } from "./model.js"
+import { isDaemonThread, isTerminal } from "./model.js"
 import type { Ending, Outcome, Participant, RegisteredInstance, SourceState, VerifiedProcessIdentity } from "./model.js"
 import { Observation, recovery } from "./observation.js"
 import type { Activity, ObservationEvent } from "./observation.js"
-import { atPrompt, stopped } from "./runtime.js"
+import { atPrompt } from "./runtime.js"
 import {
   handledStop,
   missedTurn,
@@ -17,9 +17,10 @@ import {
   sameActivity,
   sameStop,
   startedTurn,
-  stopOutcome
+  stopOutcome,
+  workerPhase
 } from "./stops.js"
-import type { WaitingEvent } from "./stops.js"
+import type { Phase, WaitingEvent } from "./stops.js"
 export class ServiceError extends Data.TaggedError("ServiceError")<{ readonly message: string }> {}
 interface Listener {
   readonly instance: Participant
@@ -117,6 +118,11 @@ export const makeService = Effect.gen(function* () {
       const row = yield* get(entry.instance.id)
       if (row?.token !== entry.token) return
       if (event.type === "waiting") return yield* waiting(entry, row, event)
+      if (event.type === "settled") {
+        yield* update(entry, (r) => ({ ...r, active: false }))
+        yield* controller.event(entry.instance.id, event)
+        return yield* controller.receiverReady(entry.instance.id)
+      }
       yield* update(entry, (r) => ({ ...r, active: true }))
       yield* controller.event(entry.instance.id, { type: "working" })
     })
@@ -160,7 +166,9 @@ export const makeService = Effect.gen(function* () {
       const live = yield* observation
         .verify(existing.instance)
         .pipe(Effect.match({ onFailure: () => false, onSuccess: () => true }))
-      if (live) return yield* fail("Registration ID belongs to another live pane")
+      // An unreachable daemon says nothing about its threads.
+      if (live || isDaemonThread(existing.instance))
+        return yield* fail("Registration ID belongs to another live pane or thread")
       yield* displace(existing)
       yield* removeCurrent(existing)
     })
@@ -404,25 +412,13 @@ function olderEnrollment(candidate: Participant, existing: Participant): boolean
   )
 }
 
-export interface Phase {
-  readonly phase: "working" | "review-required" | "awaiting-activity" | "blocked"
-  readonly message?: string
-  readonly review?: string
-}
-function workerPhase(state: string | undefined, { continuation }: SourceState): Phase {
-  if (state === "working" || state === "background") return { phase: "working" }
-  if (continuation !== undefined)
-    return { phase: "awaiting-activity", message: `Input was ${continuation._tag}; the worker has not started a turn` }
-  if (state !== undefined && stopped.includes(state)) return { phase: "review-required" }
-  return { phase: "blocked", message: `Worker reports ${state ?? "no single status"}` }
-}
 function lookup<A>(rows: Readonly<Record<string, A>>, key: string): A | undefined {
   return Object.hasOwn(rows, key) ? rows[key] : undefined
 }
 
 function validateHook(instance: Participant, input: SourceEvent, origin: VerifiedProcessIdentity | undefined) {
   return Effect.gen(function* () {
-    if (!isTerminal(instance)) return yield* fail("Observed threads do not accept hooks")
+    if (!isTerminal(instance)) return yield* fail("A thread takes no hook events")
     if (origin !== undefined && !sameOrigin(origin, instance.identity)) return yield* fail("Stale runtime hook origin")
     if (
       input.attribution !== undefined &&

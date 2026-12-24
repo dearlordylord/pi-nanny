@@ -1,5 +1,6 @@
 import { Effect, Layer } from "effect"
-import { isTerminal } from "./model.js"
+import { makeDaemonObservation } from "./daemon-threads.js"
+import { isDaemonThread, isTerminal } from "./model.js"
 import type { Participant } from "./model.js"
 import { Observation } from "./observation.js"
 import type { ObservationApi } from "./observation.js"
@@ -11,10 +12,13 @@ export const ObserversLive = Layer.effect(
   Effect.gen(function* () {
     const terminals: ObservationApi = yield* makeRexObservation
     const threads: ObservationApi = yield* makeThreadObservation
-    const observer = (participant: Participant) => (isTerminal(participant) ? terminals : threads)
+    const daemons: ObservationApi = yield* makeDaemonObservation
+    const observer = (participant: Participant) =>
+      isTerminal(participant) ? terminals : isDaemonThread(participant) ? daemons : threads
     return {
       enroll: (participant) => observer(participant).enroll(participant),
       verify: (participant) => observer(participant).verify(participant),
+      resting: (participant) => observer(participant).resting(participant),
       activity: (participant) => observer(participant).activity(participant),
       evidence: (participant) => observer(participant).evidence(participant),
       ending: (participant) => observer(participant).ending(participant),

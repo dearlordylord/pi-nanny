@@ -8,6 +8,15 @@ pnpm build
 pnpm probe:lifecycle
 ```
 
+For changes to shared-daemon workers, also run the qualification against the installed Codex. It starts its own daemon and a local model, and records [a receipt](research/evidence/codex-daemon-native.json). With `--container` it runs the daemon and the worker in that running container, which needs Codex, Node.js, `pgrep`, `tar`, and a route to the Mac through `host.docker.internal`:
+
+```sh
+pnpm probe:daemon
+pnpm probe:daemon --container NAME
+```
+
+The supervisor's pane is simulated there.
+
 Prefer unit tests. Every I/O boundary is an Effect service, so timing, races and failures can be tested with substitutes. `virtualTest` runs on a virtual clock and suits a test in which every service is a substitute. `effectTest` keeps the real clock for sockets, files and processes. [The race test](test/handoff-race.test.ts) runs the handoff with seeded random delays.
 
 [package.json](package.json) owns the check commands. [The workflow](.github/workflows/check.yml) owns CI configuration. Do not bypass a failing restriction.

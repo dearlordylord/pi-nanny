@@ -1,3 +1,4 @@
+import { isDaemonThread } from "./model.js"
 import type { Binding, Candidate, DeliveryResult, Ending, Participant, SourceState } from "./model.js"
 export interface Claim {
   readonly state: SourceState
@@ -118,7 +119,8 @@ export function receiverCurrent(receiver: SourceState | undefined, claim: Claim)
   return (
     receiver !== undefined &&
     receiver.registration === claim.receiver.registration &&
-    receiver.activity === claim.receiver.activity
+    // The notification itself starts a turn in a thread, and it can have to be sent again.
+    (isDaemonThread(receiver.instance) || receiver.activity === claim.receiver.activity)
   )
 }
 

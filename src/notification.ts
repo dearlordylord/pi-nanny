@@ -31,7 +31,7 @@ export function reviewSteps(notice: Notice): string {
   const inspect = `Review now against ${goalText(notice)}, using nanny capture ${worker} and the relevant evidence. Assume the user is away.`
   const act = continues
     ? `If authorized work remains, send the unmet goal once with nanny review ${worker} and nanny continue ${worker} REVIEW (text on stdin), and check that it reports a started turn. Leave methods to the worker. A progress report alone leaves the task open.`
-    : "RoboNanny cannot send this worker input. If work remains, that is the blocker."
+    : "RoboNanny cannot send this worker input for you. If authorized work remains and your goal names a way to reach the worker, send the gap once that way. Otherwise that is the blocker."
   return `${inspect} ${act} ${finish(worker)} Never repeat uncertain input.`
 }
 export function notification(notice: Notice): string {

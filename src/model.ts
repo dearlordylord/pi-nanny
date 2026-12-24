@@ -5,6 +5,7 @@ export const InstanceId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Z
 const Pid = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))
 export const RexAddress = Schema.Struct({ server: Schema.String, sessionId: Schema.String, blockId: Schema.String })
 export type RexAddress = typeof RexAddress.Type
+const ContainerId = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u))
 const NativeIdentity = Schema.Struct({
   _tag: Schema.Literal("Native"),
   pid: Pid,
@@ -14,7 +15,7 @@ const NativeIdentity = Schema.Struct({
 })
 const DockerIdentity = Schema.Struct({
   _tag: Schema.Literal("Docker"),
-  containerId: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u)),
+  containerId: ContainerId,
   // The Docker client in the pane. Its start time tells it from a later process with the same number.
   ownerPid: Schema.optional(Pid),
   ownerStart: Schema.optional(Schema.String),
@@ -49,11 +50,28 @@ export const ObservedThread = Schema.Struct({
   })
 })
 export type ObservedThread = typeof ObservedThread.Type
-export type Participant = RegisteredInstance | ObservedThread
+export const isObservedThread = (participant: Participant): participant is ObservedThread => "thread" in participant
+export const DaemonEndpoint = Schema.Struct({
+  socketPath: Schema.String.check(Schema.isPattern(/^\//u)),
+  containerId: Schema.optional(ContainerId)
+})
+export type DaemonEndpoint = typeof DaemonEndpoint.Type
+// A thread that enrolled itself from a shared Codex daemon. As a reviewer it receives notifications through the daemon.
+export const DaemonThread = Schema.Struct({
+  id: InstanceId,
+  kind: Schema.Literal("codex"),
+  daemon: DaemonEndpoint,
+  threadId: Schema.String.check(Schema.isPattern(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u))
+})
+export type DaemonThread = typeof DaemonThread.Type
+export type Participant = RegisteredInstance | ObservedThread | DaemonThread
+export function isDaemonThread(participant: Participant): participant is DaemonThread {
+  return "daemon" in participant
+}
 export function isTerminal(participant: Participant): participant is RegisteredInstance {
   return "address" in participant
 }
-// The prompt of Pi is not qualified, and an observed thread has none.
+// The prompt of Pi is not qualified. Threads have none, and RoboNanny starts no turns in a worker's thread.
 export const acceptsInput = (participant: Participant) => isTerminal(participant) && participant.kind !== "pi"
 export const Attribution = Schema.Struct({
   sessionId: Schema.String,

@@ -26,6 +26,7 @@ RoboNanny requires Rex and a controller on the machine that runs both panes.
 | --- | --- | --- |
 | [Pi](https://pi.dev/) | Yes | No |
 | Codex CLI, local/direct mode | Yes | Yes |
+| Codex CLI, shared daemon | Yes | Yes |
 | Claude Code | Yes | Yes |
 
 Codex CLI and Claude Code can supervise each other or another instance of themselves. Each worker has one supervisor at a time. Self-pairing and notification cycles are rejected.
@@ -36,9 +37,9 @@ Codex CLI and Claude Code can supervise each other or another instance of themse
 | Direct Codex in Docker | One command | Yes | Yes |
 | Claude Code in Docker | Hooks | Yes | Yes |
 | Pi | Extension | Yes | Unqualified |
-| Codex thread on a shared daemon | Opt-in observation | Yes | No |
+| Codex thread on a shared daemon | One command in that thread | Yes | No |
 
-The controller is qualified on macOS ARM64, and on Linux ARM64 for native agents. Agents on independent remote Rex servers are unsupported. Recognition depends on the agent's process and terminal UI. See [requirements](docs/setup.md#requirements).
+The controller is qualified on macOS ARM64, and on Linux ARM64 for native agents. Agents on independent remote Rex servers are unsupported. Recognition depends on the agent's process and terminal UI. See [requirements](docs/setup.md#requirements). [Supervision timelines](docs/supervision-timelines.md) shows who sends each message.
 
 ## Why /goal
 
@@ -65,6 +66,8 @@ A notification can start a supervisor turn and consume its normal model usage. A
 The receiver must be idle with an empty, recognized prompt. A notification refused because the supervisor is busy or has a draft is delivered once it is ready, unless the worker resumed or the supervisor has already reviewed that stop. If the supervisor starts a turn just as the text arrives, RoboNanny sends the missing Enter later, provided that the prompt still holds exactly that text. Input that may have been partly written is never repeated. Terminal input is a best-effort handoff, so a successful write does not confirm that the receiving agent processed it.
 
 If the worker's process exits or its container terminal is lost, the supervisor is told once. Temporary Rex or Docker trouble is not reported as a loss. A worker that waits for an approval, a login or an answer for a minute is reported too.
+
+A supervisor thread in a shared Codex daemon gets its notification through the daemon, and a draft in its window stays untouched. RoboNanny confirms that the text reached the conversation and sends it again if Codex dropped it, up to three times in all.
 
 Registrations stay in memory. While the supervisor keeps `nanny guard` running in its shell, a stopped controller is started again and the pair restored. Otherwise, repeating the setup command restores it. RoboNanny does not launch or restart agents.
 

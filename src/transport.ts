@@ -1,6 +1,8 @@
 import { Data, Effect, Schema } from "effect"
 import { execFile } from "node:child_process"
 import type { ExecFileException } from "node:child_process"
+// A client gives up after this time. Reading a thread must answer sooner.
+export const clientTimeout = 10000
 export class CommandError extends Data.TaggedError("CommandError")<{
   readonly program: string
   readonly cause: unknown

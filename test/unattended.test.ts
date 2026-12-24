@@ -84,7 +84,7 @@ virtualTest(
     const sent: string[] = []
     const watched = observedThread("one")
     const controller = yield* makeController({
-      observation: { verify: () => Effect.void },
+      observation: { verify: () => Effect.void, resting: () => Effect.void },
       delivery: {
         route: (participant) => (isTerminal(participant) ? participant.id : undefined),
         check: () => Effect.void,

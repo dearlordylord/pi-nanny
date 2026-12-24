@@ -1,4 +1,9 @@
 import { Effect, Layer } from "effect"
+import { AppServer } from "../src/app-server.js"
+import { CodexDaemon } from "../src/codex-daemon.js"
+import { DaemonThreadsLive } from "../src/daemon-threads.js"
+import { DeliveriesLive } from "../src/deliveries.js"
+import { ObserversLive } from "../src/observers.js"
 import type { Duration } from "effect"
 import type { IdentityApi } from "../src/identity.js"
 import { Identity } from "../src/identity.js"
@@ -9,10 +14,16 @@ import type { RexOperation } from "../src/rex.js"
 import type { RexAddress } from "../src/model.js"
 import { makeService } from "../src/service.js"
 import type { StatusRecord } from "../src/runtime.js"
+export const noDaemon = Layer.provide(
+  DaemonThreadsLive,
+  Layer.succeed(CodexDaemon, { open: () => Effect.die("This test has no Codex daemon") })
+)
+const noAppServer = Layer.succeed(AppServer, { connect: () => Effect.die("This test has no App Server") })
 export function rexFixture(
   hooks: {
     readonly verify?: IdentityApi["verify"]
     readonly ending?: IdentityApi["ending"]
+    readonly codex?: CodexDaemon["Service"]
     readonly request?: (address: RexAddress, operation: RexOperation) => void
     // How long the terminal takes to acknowledge Enter after the agent has received it.
     readonly receipt?: Duration.Input
@@ -74,7 +85,13 @@ export function rexFixture(
       )
   })
   const terminals = Layer.merge(rexLayer, identityLayer)
-  const services = Layer.merge(RexObservationLive, RexDeliveryLive).pipe(Layer.provideMerge(terminals))
+  const services =
+    hooks.codex === undefined
+      ? Layer.merge(RexObservationLive, RexDeliveryLive).pipe(Layer.provideMerge(terminals))
+      : Layer.merge(ObserversLive, DeliveriesLive).pipe(
+          Layer.provide(DaemonThreadsLive),
+          Layer.provideMerge(Layer.mergeAll(terminals, Layer.succeed(CodexDaemon, hooks.codex), noAppServer))
+        )
   // The adapters live as long as the test scope, like the running controller.
   const service = Effect.flatMap(Layer.build(services), (context) => Effect.provide(makeService, context))
   return { layer: services, service, requests, watchers, statuses, captures, failures }

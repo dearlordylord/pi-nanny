@@ -16,6 +16,8 @@ export interface Activity {
 }
 export type ObservationEvent =
   | { readonly type: "working" }
+  // The observer has already established that this is a new end of a turn.
+  | { readonly type: "settled"; readonly outcome: Outcome }
   | {
       readonly type: "waiting"
       readonly activity: Activity
@@ -26,6 +28,8 @@ export interface ObservationApi {
   // Establishes that the participant exists as described and returns its verified form.
   readonly enroll: (participant: Participant) => Effect.Effect<Participant, ObservationError>
   readonly verify: (participant: Participant) => Effect.Effect<void, ObservationError>
+  // Fails if the participant has moved on since its latest reported stop.
+  readonly resting: (participant: Participant) => Effect.Effect<void, ObservationError>
   readonly activity: (participant: Participant) => Effect.Effect<Activity | undefined, ObservationError>
   readonly evidence: (participant: Participant) => Effect.Effect<string, ObservationError>
   // Answers only from evidence that the participant can never be supervised again. A failure means unknown.

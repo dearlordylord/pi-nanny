@@ -43,21 +43,17 @@ const paste = Effect.fn("paste")(function* (instance: RegisteredInstance, rex: R
   const receipt = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Receipt))(raw)
   if (receipt.bytes_written !== Buffer.byteLength(data)) return yield* new RouteError({ message: "Incomplete paste" })
 })
-export const RexDeliveryLive = Layer.effect(
-  Delivery,
-  Effect.gen(function* () {
-    const rex = yield* Rex
-    const identity = yield* Identity
-    return terminalDelivery({
-      route: (participant) => (isTerminal(participant) ? participant.address.blockId : undefined),
-      verify: (participant) => terminal("verify", participant, identity.verify),
-      ready: (participant) => terminal("ready", participant, (instance) => ready(instance, rex)),
-      holds: (participant, text) => terminal("holds", participant, (instance) => holds(instance, rex, text)),
-      paste: (participant, text) => terminal("paste", participant, (instance) => paste(instance, rex, text)),
-      enter: (participant) =>
-        terminal("enter", participant, (instance) =>
-          rex.request(instance.address, { type: "enter" }).pipe(Effect.asVoid)
-        )
-    })
+export const makeRexDelivery = Effect.gen(function* () {
+  const rex = yield* Rex
+  const identity = yield* Identity
+  return terminalDelivery({
+    route: (participant) => (isTerminal(participant) ? participant.address.blockId : undefined),
+    verify: (participant) => terminal("verify", participant, identity.verify),
+    ready: (participant) => terminal("ready", participant, (instance) => ready(instance, rex)),
+    holds: (participant, text) => terminal("holds", participant, (instance) => holds(instance, rex, text)),
+    paste: (participant, text) => terminal("paste", participant, (instance) => paste(instance, rex, text)),
+    enter: (participant) =>
+      terminal("enter", participant, (instance) => rex.request(instance.address, { type: "enter" }).pipe(Effect.asVoid))
   })
-)
+})
+export const RexDeliveryLive = Layer.effect(Delivery, makeRexDelivery)

@@ -96,6 +96,7 @@ export const makeRexObservation = Effect.gen(function* () {
         })
       ),
     verify: (participant) => terminal(participant, identity.verify),
+    resting: (participant) => terminal(participant, identity.verify),
     activity: (participant) => terminal(participant, activity),
     ending: (participant) => terminal(participant, identity.ending),
     evidence: (participant) => terminal(participant, (instance) => rex.request(instance.address, { type: "capture" })),

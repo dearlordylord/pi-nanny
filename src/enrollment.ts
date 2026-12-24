@@ -1,7 +1,7 @@
 import { readFile as readFileCallback, readlink as readlinkCallback } from "node:fs"
-import { Data, Effect, Schema } from "effect"
+import { Config, Data, Effect, Schema } from "effect"
 import { client } from "./http.js"
-import { AgentKind, InstanceId, RexAddress, RegisteredInstance } from "./model.js"
+import { AgentKind, DaemonThread, InstanceId, RexAddress, RegisteredInstance } from "./model.js"
 import { nativeSnapshot } from "./identity.js"
 import { findAncestor, inspectProcess } from "./process-tree.js"
 class EnrollmentError extends Data.TaggedError("EnrollmentError")<{ readonly message: string }> {}
@@ -15,7 +15,7 @@ const readlink = (path: string) =>
     readlinkCallback(path, (error, value) => resume(error ? Effect.fail(error) : Effect.succeed(value)))
   })
 
-const Config = Schema.Struct({
+const PaneConfig = Schema.Struct({
   id: InstanceId,
   kind: AgentKind,
   address: RexAddress,
@@ -37,7 +37,9 @@ export const ancestor = Effect.fn("ancestor")(function* (kind: string, parentPid
   return (yield* findAncestor([kind], parentPid, inspectProcess)).pid
 })
 export const runtimeHook = Effect.fn("runtimeHook")(function* (configPath: string, raw: unknown) {
-  const config = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Config))(yield* readFile(configPath, "utf8"))
+  const config = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(PaneConfig))(
+    yield* readFile(configPath, "utf8")
+  )
   const hook = yield* Schema.decodeUnknownEffect(Hook)(raw)
   if (!selectedSession(config.logicalSessionId, hook.session_id)) return
   const attribution = {
@@ -86,6 +88,17 @@ const runtimeIdentity = Effect.fn("runtimeIdentity")(function* (pid: number, con
     tty: yield* readlink(`/proc/${pid}/fd/0`)
   }
 })
+export const daemonWorker = Effect.fn("daemonWorker")(function* (path: string) {
+  const threadId = yield* Config.String("CODEX_THREAD_ID").pipe(
+    Effect.mapError(
+      () => new EnrollmentError({ message: "CODEX_THREAD_ID is not set. Run nanny enroll inside the Codex worker" })
+    )
+  )
+  const file = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))(
+    yield* readFile(path, "utf8")
+  )
+  return yield* Schema.decodeUnknownEffect(DaemonThread)({ ...file, threadId })
+})
 export const PiEnrollment = Schema.Struct({
   id: InstanceId.pipe(Schema.brand("InstanceId")),
   registration: Schema.String.check(Schema.isNonEmpty()).pipe(Schema.brand("ControllerRegistration"))
@@ -109,7 +122,7 @@ export const enrollPi = Effect.fn("enrollPi")(function* (
   enrollmentRevision: number,
   enrollmentEpoch: string
 ) {
-  const config = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Config))(yield* readFile(path, "utf8"))
+  const config = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(PaneConfig))(yield* readFile(path, "utf8"))
   const identity = yield* runtimeIdentity(process.pid, config.containerId)
   return yield* enrollPiInstance(
     { id: config.id, kind: config.kind, address: config.address, identity },

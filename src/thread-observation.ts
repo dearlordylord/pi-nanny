@@ -1,7 +1,7 @@
 import { Effect, Option, Queue, Ref, Schedule, Schema } from "effect"
 import { AppServer } from "./app-server.js"
 import type { AppServerConnection } from "./app-server.js"
-import { isTerminal } from "./model.js"
+import { isObservedThread } from "./model.js"
 import type { ObservedThread, Outcome, Participant } from "./model.js"
 import { ObservationError } from "./observation.js"
 import type { Activity, ObservationApi, ObservationEvent } from "./observation.js"
@@ -63,7 +63,7 @@ export const makeThreadObservation = Effect.gen(function* () {
     participant: Participant,
     run: (connection: AppServerConnection, thread: ObservedThread) => Effect.Effect<A, ObservationError>
   ) =>
-    isTerminal(participant)
+    !isObservedThread(participant)
       ? Effect.fail(new ObservationError({ message: "Not an observed thread" }))
       : Effect.scoped(
           Effect.acquireRelease(
@@ -116,6 +116,7 @@ export const makeThreadObservation = Effect.gen(function* () {
   return {
     enroll: (participant) => Effect.as(activity(participant), participant),
     verify: (participant) => Effect.asVoid(activity(participant)),
+    resting: (participant) => Effect.asVoid(activity(participant)),
     activity,
     // A thread outlives its server and its clients.
     ending: () => Effect.succeed(undefined),
@@ -124,7 +125,7 @@ export const makeThreadObservation = Effect.gen(function* () {
         Effect.map(page(connection, thread, "summary"), (turns) => JSON.stringify(turns).slice(0, maximumEvidence))
       ),
     watch: (participant, receive) =>
-      isTerminal(participant)
+      !isObservedThread(participant)
         ? Effect.fail(new ObservationError({ message: "Not an observed thread" }))
         : Effect.map(follow(participant, receive), (fiber) => () => {
             fiber.interruptUnsafe()

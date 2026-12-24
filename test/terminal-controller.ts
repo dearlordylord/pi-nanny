@@ -6,7 +6,8 @@ import { isTerminal } from "../src/model.js"
 import type { Participant } from "../src/model.js"
 export type ControllerPort = Omit<TerminalPort, "holds" | "route">
 export function terminalController(port: ControllerPort) {
-  const observation = { verify: (_participant: Participant): Effect.Effect<void> => Effect.void }
+  const present = (_participant: Participant): Effect.Effect<void> => Effect.void
+  const observation = { verify: present, resting: present }
   const route = (participant: Participant) => (isTerminal(participant) ? participant.address.blockId : undefined)
   return makeController({
     observation,

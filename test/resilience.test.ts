@@ -219,6 +219,7 @@ virtualTest(
     const observation = Layer.succeed(Observation, {
       enroll: (participant) => Effect.succeed(participant),
       verify: () => Effect.void,
+      resting: () => Effect.void,
       evidence: () => Effect.succeed(""),
       ending: () => Effect.succeed(undefined),
       access: Effect.succeed("substitute"),

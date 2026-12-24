@@ -26,6 +26,7 @@ function substituteObservation() {
   const layer = Layer.succeed(Observation, {
     enroll: (participant) => Effect.as(exists(participant), participant),
     verify: exists,
+    resting: exists,
     activity: (participant) => Effect.sync(() => activities.get(participant.id)),
     evidence: (participant) => Effect.succeed(`evidence of ${participant.id}`),
     watch: (participant, receive) =>
